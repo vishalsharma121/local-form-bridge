@@ -22,7 +22,13 @@ import {
   DollarSign,
   Users,
   FileText,
-  Sparkles
+  Sparkles,
+  Tag,
+  Filter,
+  Layers,
+  UserCheck,
+  ArrowUpDown,
+  RotateCcw
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -96,6 +102,11 @@ export default function CompaniesView({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
+  const [selectedIndustryFilter, setSelectedIndustryFilter] = useState('ALL');
+  const [selectedTypeFilter, setSelectedTypeFilter] = useState('ALL');
+  const [selectedDomainFilter, setSelectedDomainFilter] = useState('ALL');
+  const [selectedOwnerFilter, setSelectedOwnerFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('newest');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newCompanyData, setNewCompanyData] = useState(initialCompanyForm);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -282,20 +293,211 @@ export default function CompaniesView({
     }
   };
 
+  // Available filters & counts dynamically computed from companies
+  const filterStats = useMemo(() => {
+    const stats = {
+      sources: { ALL: companies.length, 'Bridge Portal': 0, 'HubSpot Direct': 0 },
+      industries: {},
+      types: {},
+      domains: { ALL: companies.length, WITH_DOMAIN: 0, NO_DOMAIN: 0 },
+      owners: { ALL: companies.length, UNASSIGNED: 0 }
+    };
+
+    for (const c of companies) {
+      // Source
+      const src = getNormalizedSource(c.lead_source, c.created_by);
+      stats.sources[src] = (stats.sources[src] || 0) + 1;
+
+      // Industry
+      if (c.industry) {
+        stats.industries[c.industry] = (stats.industries[c.industry] || 0) + 1;
+      }
+
+      // Type
+      if (c.type) {
+        stats.types[c.type] = (stats.types[c.type] || 0) + 1;
+      }
+
+      // Domain
+      const hasDomain = Boolean(c.domain && c.domain !== '—');
+      if (hasDomain) stats.domains.WITH_DOMAIN++;
+      else stats.domains.NO_DOMAIN++;
+
+      // Owner
+      if (!c.hubspot_owner_id) {
+        stats.owners.UNASSIGNED++;
+      } else {
+        stats.owners[c.hubspot_owner_id] = (stats.owners[c.hubspot_owner_id] || 0) + 1;
+      }
+    }
+
+    return stats;
+  }, [companies]);
+
+  // List of industries actually present or in companyIndustries
+  const availableIndustriesList = useMemo(() => {
+    const presentKeys = Object.keys(filterStats.industries);
+    const map = new Map();
+    for (const ind of companyIndustries) {
+      if (ind.value) map.set(ind.value.toUpperCase(), ind.label);
+    }
+
+    if (presentKeys.length === 0) {
+      return companyIndustries
+        .filter(i => i.value)
+        .map(i => ({ value: i.value, label: i.label, count: 0 }));
+    }
+
+    return presentKeys.map(k => {
+      const upper = k.toUpperCase();
+      const label = map.get(upper) || k.replace(/_/g, ' ');
+      return {
+        value: k,
+        label,
+        count: filterStats.industries[k] || 0
+      };
+    }).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [filterStats.industries, companyIndustries]);
+
+  // List of company types
+  const availableTypesList = useMemo(() => {
+    const presentKeys = Object.keys(filterStats.types);
+    const map = new Map();
+    for (const t of companyTypes) {
+      if (t.value) map.set(t.value.toUpperCase(), t.label);
+    }
+    if (presentKeys.length === 0) {
+      return companyTypes
+        .filter(t => t.value)
+        .map(t => ({ value: t.value, label: t.label, count: 0 }));
+    }
+    return presentKeys.map(k => {
+      const upper = k.toUpperCase();
+      const label = map.get(upper) || k;
+      return {
+        value: k,
+        label,
+        count: filterStats.types[k] || 0
+      };
+    }).sort((a, b) => b.count - a.count);
+  }, [filterStats.types, companyTypes]);
+
+  // Authentic Sources list
+  const availableSourcesList = useMemo(() => {
+    const defaultSources = ['Bridge Portal', 'HubSpot Direct'];
+    const set = new Set(defaultSources);
+    for (const k of Object.keys(filterStats.sources)) {
+      if (k !== 'ALL' && filterStats.sources[k] > 0) {
+        set.add(k);
+      }
+    }
+    return Array.from(set).map(s => ({
+      value: s,
+      label: s === 'Bridge Portal' ? 'Bridge Portal' : (s === 'HubSpot Direct' ? 'HubSpot Direct' : s),
+      count: filterStats.sources[s] || 0
+    }));
+  }, [filterStats.sources]);
+
+  const getOwnerName = (ownerId) => {
+    if (!ownerId) return 'No owner';
+    const found = owners.find(o => String(o.id) === String(ownerId));
+    if (found) {
+      return found.name || `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || 'HubSpot Owner';
+    }
+    return `Owner #${ownerId}`;
+  };
+
+  const isFiltered =
+    searchQuery.trim() !== '' ||
+    selectedSourceFilter !== 'ALL' ||
+    selectedIndustryFilter !== 'ALL' ||
+    selectedTypeFilter !== 'ALL' ||
+    selectedDomainFilter !== 'ALL' ||
+    selectedOwnerFilter !== 'ALL' ||
+    sortBy !== 'newest';
+
+  const handleClearAllFilters = () => {
+    setSearchQuery('');
+    setSelectedSourceFilter('ALL');
+    setSelectedIndustryFilter('ALL');
+    setSelectedTypeFilter('ALL');
+    setSelectedDomainFilter('ALL');
+    setSelectedOwnerFilter('ALL');
+    setSortBy('newest');
+    setCurrentPage(1);
+  };
+
   const filteredCompanies = useMemo(() => {
-    return companies.filter((c) => {
+    let list = companies.filter((c) => {
       const q = searchQuery.toLowerCase().trim();
       const matchesQuery =
         !q ||
         (c.name && c.name.toLowerCase().includes(q)) ||
-        (c.domain && c.domain.toLowerCase().includes(q));
+        (c.domain && c.domain.toLowerCase().includes(q)) ||
+        (c.industry && c.industry.toLowerCase().includes(q)) ||
+        (c.city && c.city.toLowerCase().includes(q)) ||
+        (c.state && c.state.toLowerCase().includes(q));
 
       const matchesSource =
-        selectedSourceFilter === 'ALL' || getNormalizedSource(c.lead_source, c.created_by) === selectedSourceFilter;
+        selectedSourceFilter === 'ALL' ||
+        getNormalizedSource(c.lead_source, c.created_by) === selectedSourceFilter;
 
-      return matchesQuery && matchesSource;
+      const matchesIndustry =
+        selectedIndustryFilter === 'ALL' ||
+        (c.industry || '').toUpperCase() === selectedIndustryFilter.toUpperCase();
+
+      const matchesType =
+        selectedTypeFilter === 'ALL' ||
+        (c.type || '').toUpperCase() === selectedTypeFilter.toUpperCase();
+
+      const hasDomain = Boolean(c.domain && c.domain !== '—');
+      const matchesDomain =
+        selectedDomainFilter === 'ALL' ||
+        (selectedDomainFilter === 'WITH_DOMAIN' && hasDomain) ||
+        (selectedDomainFilter === 'NO_DOMAIN' && !hasDomain);
+
+      const matchesOwner =
+        selectedOwnerFilter === 'ALL' ||
+        (selectedOwnerFilter === 'UNASSIGNED' && (!c.hubspot_owner_id || c.hubspot_owner_id === '')) ||
+        String(c.hubspot_owner_id) === String(selectedOwnerFilter);
+
+      return (
+        matchesQuery &&
+        matchesSource &&
+        matchesIndustry &&
+        matchesType &&
+        matchesDomain &&
+        matchesOwner
+      );
     });
-  }, [companies, searchQuery, selectedSourceFilter]);
+
+    list = [...list].sort((a, b) => {
+      if (sortBy === 'newest') {
+        return new Date(b.createdate || 0) - new Date(a.createdate || 0);
+      }
+      if (sortBy === 'oldest') {
+        return new Date(a.createdate || 0) - new Date(b.createdate || 0);
+      }
+      if (sortBy === 'name_asc') {
+        return (a.name || '').localeCompare(b.name || '');
+      }
+      if (sortBy === 'name_desc') {
+        return (b.name || '').localeCompare(a.name || '');
+      }
+      return 0;
+    });
+
+    return list;
+  }, [
+    companies,
+    searchQuery,
+    selectedSourceFilter,
+    selectedIndustryFilter,
+    selectedTypeFilter,
+    selectedDomainFilter,
+    selectedOwnerFilter,
+    sortBy
+  ]);
 
   const totalPages = Math.ceil(filteredCompanies.length / pageSize) || 1;
   const paginatedCompanies = useMemo(() => {
@@ -381,48 +583,145 @@ export default function CompaniesView({
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
       {/* Controls Bar */}
-      <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
+      <div className="bg-white p-3.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           {/* Search Bar */}
-          <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search companies by name or domain..."
+              placeholder="Search companies by name, domain, city..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
             />
             {searchQuery && (
               <button 
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3 h-3" />
               </button>
             )}
           </div>
 
-          {/* Source Filter */}
-          <div className="relative">
+          {/* 1. Source Filter (Authentic sources with live counts) */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <Tag className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={selectedSourceFilter}
               onChange={(e) => {
                 setSelectedSourceFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="appearance-none bg-slate-50 border border-slate-200 rounded-2xl pl-3.5 pr-8 py-2 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] cursor-pointer shadow-inner"
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1"
             >
-              <option value="ALL">All Sources</option>
-              <option value="Bridge Portal">Bridge Portal</option>
-              <option value="Website Form">Website Form</option>
-              <option value="HubSpot Webhook">HubSpot Webhook</option>
-              <option value="HubSpot Direct">HubSpot Direct</option>
+              <option value="ALL">All Sources ({companies.length})</option>
+              {availableSourcesList.map(s => (
+                <option key={s.value} value={s.value}>
+                  {s.label} ({s.count})
+                </option>
+              ))}
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          {/* 2. Industry Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={selectedIndustryFilter}
+              onChange={(e) => {
+                setSelectedIndustryFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1 max-w-[150px] truncate"
+            >
+              <option value="ALL">All Industries</option>
+              {availableIndustriesList.map(ind => (
+                <option key={ind.value} value={ind.value}>
+                  {ind.label} {ind.count > 0 ? `(${ind.count})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 3. Company Type Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={selectedTypeFilter}
+              onChange={(e) => {
+                setSelectedTypeFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="ALL">All Types</option>
+              {availableTypesList.map(t => (
+                <option key={t.value} value={t.value}>
+                  {t.label} {t.count > 0 ? `(${t.count})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4. Domain Status Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={selectedDomainFilter}
+              onChange={(e) => {
+                setSelectedDomainFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="ALL">All Domains</option>
+              <option value="WITH_DOMAIN">Has Domain ({filterStats.domains.WITH_DOMAIN})</option>
+              <option value="NO_DOMAIN">Missing Domain ({filterStats.domains.NO_DOMAIN})</option>
+            </select>
+          </div>
+
+          {/* 5. Company Owner Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={selectedOwnerFilter}
+              onChange={(e) => {
+                setSelectedOwnerFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1 max-w-[140px] truncate"
+            >
+              <option value="ALL">All Owners</option>
+              <option value="UNASSIGNED">Unassigned ({filterStats.owners.UNASSIGNED})</option>
+              {owners.map(o => (
+                <option key={o.id} value={o.id}>
+                  {o.name || o.email} {filterStats.owners[o.id] ? `(${filterStats.owners[o.id]})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 6. Sort By Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="name_asc">Name (A-Z)</option>
+              <option value="name_desc">Name (Z-A)</option>
+            </select>
           </div>
         </div>
 
@@ -436,6 +735,81 @@ export default function CompaniesView({
           </button>
         )}
       </div>
+
+      {/* Active Filters Bar */}
+      {isFiltered && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs shrink-0 animate-fade-in">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-extrabold text-slate-700 mr-1">
+              Showing <span className="text-[#EE3124] font-black">{filteredCompanies.length.toLocaleString()}</span> of {companies.length.toLocaleString()} companies:
+            </span>
+            {searchQuery && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-800 font-bold text-[11px] shadow-2xs">
+                <span>&quot;{searchQuery}&quot;</span>
+                <button type="button" onClick={() => setSearchQuery('')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedSourceFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[11px] shadow-2xs">
+                <span>Source: {selectedSourceFilter}</span>
+                <button type="button" onClick={() => setSelectedSourceFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedIndustryFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 font-bold text-[11px] shadow-2xs">
+                <span>Industry: {selectedIndustryFilter.replace(/_/g, ' ')}</span>
+                <button type="button" onClick={() => setSelectedIndustryFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedTypeFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-[11px] shadow-2xs">
+                <span>Type: {selectedTypeFilter}</span>
+                <button type="button" onClick={() => setSelectedTypeFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedDomainFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px] shadow-2xs">
+                <span>{selectedDomainFilter === 'WITH_DOMAIN' ? 'Has Domain' : 'Missing Domain'}</span>
+                <button type="button" onClick={() => setSelectedDomainFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedOwnerFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-800 font-bold text-[11px] shadow-2xs">
+                <span>Owner: {selectedOwnerFilter === 'UNASSIGNED' ? 'Unassigned' : getOwnerName(selectedOwnerFilter)}</span>
+                <button type="button" onClick={() => setSelectedOwnerFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {sortBy !== 'newest' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-800 font-bold text-[11px] shadow-2xs">
+                <span>Sorted: {sortBy === 'oldest' ? 'Oldest' : (sortBy === 'name_asc' ? 'A-Z' : 'Z-A')}</span>
+                <button type="button" onClick={() => setSortBy('newest')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleClearAllFilters}
+            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#EE3124] hover:underline cursor-pointer ml-auto"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset filters</span>
+          </button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden flex flex-col flex-1 min-h-0">
@@ -456,15 +830,29 @@ export default function CompaniesView({
           <div className="p-12 text-center text-slate-400 space-y-3">
             <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
             <p className="text-sm font-bold text-slate-700">No HubSpot companies found</p>
-            <p className="text-xs text-slate-500">
-              Create a new company or submit a contact with company details.
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              {isFiltered
+                ? 'No companies match the selected filter criteria. Try adjusting your search query or resetting filters.'
+                : 'Create a new company or submit a contact with company details.'}
             </p>
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="px-4 py-2 rounded-2xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] text-white text-xs font-bold"
-            >
-              + Create First Company
-            </button>
+            {isFiltered ? (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Reset all filters
+              </button>
+            ) : (
+              canCreate && (
+                <button
+                  onClick={() => setShowCreateModal(true)}
+                  className="px-4 py-2 rounded-2xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] text-white text-xs font-bold cursor-pointer"
+                >
+                  + Create First Company
+                </button>
+              )
+            )}
           </div>
         )}
 
