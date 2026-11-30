@@ -52,6 +52,7 @@ const getDefaultCloseDate = () => {
 
 export default function DealsView({
   deals = [],
+  setDeals,
   pipelines = [],
   loading = false,
   error = null,
@@ -687,19 +688,21 @@ export default function DealsView({
       }
 
       // Optimistic in-memory deal update
-      setDeals(prev => prev.map(item => {
-        if (item.id === editingDeal.id) {
-          return {
-            ...item,
-            ...editDealData,
-            assigned_user_ids: assignedIds,
-            assigned_user_id: assignedIds[0] || null,
-            assigned_to: assignedNames || null,
-            assigned_handlers: assignedMembers.map(m => ({ id: m.id, name: m.name, email: m.email }))
-          };
-        }
-        return item;
-      }));
+      if (typeof setDeals === 'function') {
+        setDeals(prev => (prev || []).map(item => {
+          if (item.id === editingDeal.id) {
+            return {
+              ...item,
+              ...editDealData,
+              assigned_user_ids: assignedIds,
+              assigned_user_id: assignedIds[0] || null,
+              assigned_to: assignedNames || null,
+              assigned_handlers: assignedMembers.map(m => ({ id: m.id, name: m.name, email: m.email }))
+            };
+          }
+          return item;
+        }));
+      }
 
       setActionSuccess('Deal updated successfully in HubSpot CRM!');
       setTimeout(() => {

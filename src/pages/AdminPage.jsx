@@ -539,6 +539,7 @@ function AdminDashboardContent() {
             can('view', 'deals') ? (
               <DealsView
                 deals={filteredDeals}
+                setDeals={setDeals}
                 pipelines={pipelines}
                 loading={loading}
                 error={error}
