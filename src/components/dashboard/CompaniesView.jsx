@@ -28,7 +28,17 @@ import {
   Layers,
   UserCheck,
   ArrowUpDown,
-  RotateCcw
+  RotateCcw,
+  Eye,
+  Activity,
+  ListTodo,
+  MessageSquare,
+  RefreshCw,
+  Loader2,
+  Phone,
+  Mail,
+  Calendar,
+  User
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -160,6 +170,81 @@ export default function CompaniesView({
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
   const [createErrorMsg, setCreateErrorMsg] = useState('');
+
+  // Company Details & Activity Modal states
+  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [companyModalTab, setCompanyModalTab] = useState('about');
+  const [companyActivities, setCompanyActivities] = useState([]);
+  const [loadingActivities, setLoadingActivities] = useState(false);
+  const [activitiesError, setActivitiesError] = useState('');
+  const [activityTypeFilter, setActivityTypeFilter] = useState('ALL');
+  const [activitySearchQuery, setActivitySearchQuery] = useState('');
+  const [collapsedActivityIds, setCollapsedActivityIds] = useState(new Set());
+
+  const toggleActivityCollapse = (id) => {
+    setCollapsedActivityIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const fetchActivitiesForCompany = async (companyId) => {
+    if (!companyId) return;
+    setLoadingActivities(true);
+    setActivitiesError('');
+    try {
+      const res = await fetch(`/api/companies?action=activities&companyId=${companyId}`, {
+        headers: getAuthHeaders()
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load company activities.');
+      setCompanyActivities(data.activities || []);
+    } catch (err) {
+      console.error('Failed to load company activities:', err);
+      setActivitiesError(err.message || 'Failed to load company activities.');
+    } finally {
+      setLoadingActivities(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedCompany && selectedCompany.id) {
+      fetchActivitiesForCompany(selectedCompany.id);
+    } else {
+      setCompanyActivities([]);
+      setCompanyModalTab('about');
+      setActivitySearchQuery('');
+      setActivityTypeFilter('ALL');
+    }
+  }, [selectedCompany]);
+
+  const activityCounts = useMemo(() => {
+    const counts = { task: 0, note: 0, email: 0, call: 0, meeting: 0, created: 0 };
+    for (const a of companyActivities) {
+      if (counts[a.type] !== undefined) {
+        counts[a.type]++;
+      }
+    }
+    return counts;
+  }, [companyActivities]);
+
+  const filteredActivities = useMemo(() => {
+    return companyActivities.filter(act => {
+      if (activityTypeFilter !== 'ALL' && act.type !== activityTypeFilter) {
+        return false;
+      }
+      if (activitySearchQuery.trim()) {
+        const q = activitySearchQuery.toLowerCase();
+        const titleMatch = (act.title || '').toLowerCase().includes(q);
+        const bodyMatch = (act.body || '').toLowerCase().includes(q);
+        const authorMatch = (act.authorName || act.creatorName || '').toLowerCase().includes(q);
+        return titleMatch || bodyMatch || authorMatch;
+      }
+      return true;
+    });
+  }, [companyActivities, activityTypeFilter, activitySearchQuery]);
 
   // Real-time duplicate detection
   const typedName = (newCompanyData.name || '').trim().toLowerCase();
@@ -405,6 +490,20 @@ export default function CompaniesView({
       return found.name || `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || 'HubSpot Owner';
     }
     return `Owner #${ownerId}`;
+  };
+
+  const getIndustryLabel = (indVal) => {
+    if (!indVal) return '—';
+    const found = companyIndustries.find(i => (i.value || '').toUpperCase() === String(indVal).toUpperCase());
+    if (found) return found.label;
+    return String(indVal).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+  };
+
+  const getTypeLabel = (typeVal) => {
+    if (!typeVal) return '—';
+    const found = companyTypes.find(t => (t.value || '').toUpperCase() === String(typeVal).toUpperCase());
+    if (found) return found.label;
+    return String(typeVal).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
   };
 
   const isFiltered =
@@ -879,7 +978,13 @@ export default function CompaniesView({
                             <Building2 className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <span className="truncate max-w-[220px] font-extrabold block text-slate-900 text-xs sm:text-sm">{c.name || '—'}</span>
+                            <button
+                              onClick={() => { setSelectedCompany(c); setCompanyModalTab('about'); }}
+                              className="truncate max-w-[220px] font-extrabold text-left block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer"
+                              title="Click to view company details & activities"
+                            >
+                              {c.name || '—'}
+                            </button>
                             <span className="text-[11px] text-slate-400 font-medium block truncate max-w-[200px]">
                               {c.industry ? c.industry.replace(/_/g, ' ') : (c.city && c.state ? `${c.city}, ${c.state}` : (c.city || 'HubSpot Organization'))}
                             </span>
@@ -931,64 +1036,56 @@ export default function CompaniesView({
 
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex items-center justify-end">
-                          {(() => {
-                            const hasVisit = Boolean(c.domain && c.domain !== '—');
-                            const hasActions = hasVisit || canEdit || canDelete;
+                          <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-slate-100/80 border border-slate-200/80 shadow-2xs hover:bg-slate-100 hover:border-slate-300 transition-all duration-200">
+                            <button
+                              onClick={() => { setSelectedCompany(c); setCompanyModalTab('about'); }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold text-slate-700 hover:text-amber-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
+                              title="View Company Details"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-slate-400 group-hover/btn:text-amber-600 transition-colors" />
+                              <span>Details</span>
+                            </button>
 
-                            if (!hasActions) {
-                              return <span className="text-slate-400 font-mono text-xs font-medium px-2 py-1">—</span>;
-                            }
+                            <div className="w-px h-3.5 bg-slate-200/80 my-auto" />
+                            <button
+                              onClick={() => { setSelectedCompany(c); setCompanyModalTab('activities'); }}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl text-xs font-bold text-slate-700 hover:text-[#EE3124] hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
+                              title="View Company Activities Timeline"
+                            >
+                              <Activity className="w-3.5 h-3.5 text-slate-400 group-hover/btn:text-[#EE3124] transition-colors" />
+                              <span className="hidden xl:inline">Activity</span>
+                            </button>
 
-                            return (
-                              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-100/80 border border-slate-200/80 shadow-2xs hover:bg-slate-100 hover:border-slate-300 transition-all duration-200">
-                                {hasVisit && (
-                                  <a
-                                    href={c.domain.startsWith('http') ? c.domain : `https://${c.domain}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-bold text-slate-700 hover:text-[#EE3124] hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn"
-                                    title="Visit Website"
-                                  >
-                                    <span>Visit</span>
-                                    <ExternalLink className="w-3 h-3 text-slate-400 group-hover/btn:text-[#EE3124] transition-colors" />
-                                  </a>
-                                )}
+                            {canEdit && (
+                              <>
+                                <div className="w-px h-3.5 bg-slate-200/80 my-auto" />
+                                <button
+                                  onClick={() => handleStartEdit(c)}
+                                  className="p-1 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 cursor-pointer"
+                                  title="Edit Company"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
 
-                                {hasVisit && (canEdit || canDelete) && (
-                                  <div className="w-px h-3 bg-slate-200/80 my-auto" />
-                                )}
-
-                                {canEdit && (
-                                  <button
-                                    onClick={() => handleStartEdit(c)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-slate-700 hover:text-amber-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
-                                    title="Edit Company"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5 text-slate-400 group-hover/btn:text-amber-600 transition-colors" />
-                                    <span className="hidden xl:inline">Edit</span>
-                                  </button>
-                                )}
-
-                                {canEdit && canDelete && (
-                                  <div className="w-px h-3 bg-slate-200/80 my-auto" />
-                                )}
-
-                                {canDelete && (
-                                  <button
-                                    onClick={() => {
-                                      setDeletingCompany(c);
-                                      setActionError('');
-                                      setActionSuccess('');
-                                    }}
-                                    className="inline-flex items-center p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
-                                    title="Delete Company"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5 text-slate-400 group-hover/btn:text-rose-600 transition-colors" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })()}
+                            {canDelete && (
+                              <>
+                                <div className="w-px h-3.5 bg-slate-200/80 my-auto" />
+                                <button
+                                  onClick={() => {
+                                    setDeletingCompany(c);
+                                    setActionError('');
+                                    setActionSuccess('');
+                                  }}
+                                  className="p-1 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 cursor-pointer"
+                                  title="Delete Company"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -1785,6 +1882,692 @@ export default function CompaniesView({
                 </div>
               </div>
             )}
+          </div>
+        </div>,
+        document.body
+      )}
+      {/* Company Details & Activities Modal */}
+      {selectedCompany && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-950/40 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[88vh] overflow-y-auto animate-modal-pop">
+            
+            {/* Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-600 text-white font-black text-base flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
+                  <Building2 className="w-5 h-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight truncate">
+                    {selectedCompany.name || 'Unnamed Company'}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <span className="text-xs text-slate-500 font-semibold">ID: #{selectedCompany.id}</span>
+                    {selectedCompany.domain && selectedCompany.domain !== '—' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200 font-mono">
+                        <Globe className="w-3 h-3 text-slate-400" />
+                        <span>{selectedCompany.domain}</span>
+                      </span>
+                    )}
+                    {selectedCompany.industry && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                        {getIndustryLabel(selectedCompany.industry)}
+                      </span>
+                    )}
+                    {selectedCompany.type && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        {getTypeLabel(selectedCompany.type)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedCompany(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 ml-2"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Top Navigation Tabs: About Company vs Company Activities */}
+            <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setCompanyModalTab('about')}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                  companyModalTab === 'about'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5 text-amber-500" />
+                <span>About Company</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCompanyModalTab('activities')}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                  companyModalTab === 'activities'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 text-[#EE3124]" />
+                <span>Company Activities</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  companyModalTab === 'activities'
+                    ? 'bg-orange-100 text-[#EE3124]'
+                    : 'bg-slate-200 text-slate-600'
+                }`}>
+                  {loadingActivities ? '...' : companyActivities.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Content Details: About Company View */}
+            {companyModalTab === 'about' && (
+              <div className="space-y-3.5 text-xs sm:text-sm">
+                
+                {/* Domain & LinkedIn Banner */}
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-orange-50/70 via-amber-50/40 to-slate-50 border border-orange-200/80 space-y-2">
+                  <div className="text-[10px] uppercase font-bold text-orange-700 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-orange-600" />
+                      <span>Company Website & Domain</span>
+                    </div>
+                    {selectedCompany.domain && selectedCompany.domain !== '—' && (
+                      <button
+                        onClick={() => handleCopyDomain(selectedCompany.domain, selectedCompany.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-white/80 hover:bg-white px-2 py-0.5 rounded-lg border border-slate-200 shadow-2xs transition-all cursor-pointer"
+                        title="Copy domain"
+                      >
+                        {copiedId === selectedCompany.id ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3 text-slate-400" />}
+                        <span>{copiedId === selectedCompany.id ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-mono font-black text-slate-900 text-sm">
+                      {selectedCompany.domain && selectedCompany.domain !== '—' ? selectedCompany.domain : 'No website domain configured'}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {selectedCompany.domain && selectedCompany.domain !== '—' && (
+                        <a
+                          href={selectedCompany.domain.startsWith('http') ? selectedCompany.domain : `https://${selectedCompany.domain}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold text-[#EE3124] bg-white hover:bg-orange-50 border border-orange-200 shadow-2xs transition-all"
+                        >
+                          <span>Visit Website</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+
+                      {selectedCompany.linkedin_company_page && (
+                        <a
+                          href={selectedCompany.linkedin_company_page.startsWith('http') ? selectedCompany.linkedin_company_page : `https://${selectedCompany.linkedin_company_page}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold text-[#0A66C2] bg-white hover:bg-blue-50 border border-blue-200 shadow-2xs transition-all"
+                          title="View LinkedIn Page"
+                        >
+                          <LinkedInIcon className="w-3.5 h-3.5" />
+                          <span>LinkedIn</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Company Size & Revenue */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Annual Revenue</span>
+                    </div>
+                    <div className="font-black text-slate-900 text-base font-mono">
+                      {selectedCompany.annualrevenue ? `$${Number(selectedCompany.annualrevenue).toLocaleString()}` : '—'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-medium">Reported in CRM</div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Number of Employees</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900 text-sm">
+                      {selectedCompany.numberofemployees ? Number(selectedCompany.numberofemployees).toLocaleString() : '—'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-medium">Workforce size</div>
+                  </div>
+                </div>
+
+                {/* Industry & Company Type */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Industry</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900">
+                      {getIndustryLabel(selectedCompany.industry)}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Company Type</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900">
+                      {getTypeLabel(selectedCompany.type)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Location & Timezone */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                      <span>Location</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900 truncate">
+                      {[selectedCompany.city, selectedCompany.state, selectedCompany.zip].filter(Boolean).join(', ') || '—'}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Timezone</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900">
+                      {selectedCompany.timezone || '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* HubSpot Owner & Lead Source */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-blue-500" />
+                      <span>HubSpot Company Owner</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900">
+                      {getOwnerName(selectedCompany.hubspot_owner_id)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-medium">CRM Account Owner</div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Lead Source</span>
+                    </div>
+                    <div>
+                      {getSourceBadge(selectedCompany.lead_source, selectedCompany.created_by)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Created By & Created Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Created By / Ingestion</span>
+                    </div>
+                    <div>
+                      {getCreatorBadge(selectedCompany.created_by)}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Created Date & Time</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-700">
+                      {selectedCompany.createdate ? `${new Date(selectedCompany.createdate).toLocaleDateString()} at ${new Date(selectedCompany.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Description / Notes if any */}
+                {selectedCompany.description && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Description / Notes</span>
+                    </div>
+                    <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto font-sans p-2.5 bg-white rounded-xl border border-slate-200/80 font-medium">
+                      {selectedCompany.description}
+                    </div>
+                  </div>
+                )}
+
+              </div>
+            )}
+
+            {/* Company Activities Tab View */}
+            {companyModalTab === 'activities' && (
+              <div className="space-y-4 text-xs sm:text-sm">
+                
+                {/* Search & Filter Bar */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search activities, notes, tasks..."
+                      value={activitySearchQuery}
+                      onChange={(e) => setActivitySearchQuery(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] transition-all"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                    <button
+                      type="button"
+                      disabled={loadingActivities}
+                      onClick={() => fetchActivitiesForCompany(selectedCompany.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                      title="Refresh real-time activities from HubSpot CRM"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingActivities ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Sub-Filters Matching HubSpot */}
+                <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setActivityTypeFilter('ALL')}
+                    className={`px-3 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                      activityTypeFilter === 'ALL'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    All activities ({companyActivities.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivityTypeFilter('task')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                      activityTypeFilter === 'task'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    <ListTodo className="w-3 h-3" />
+                    <span>Tasks ({activityCounts.task || 0})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivityTypeFilter('note')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                      activityTypeFilter === 'note'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>Notes ({activityCounts.note || 0})</span>
+                  </button>
+
+                  {activityCounts.call > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActivityTypeFilter('call')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        activityTypeFilter === 'call'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <Phone className="w-3 h-3" />
+                      <span>Calls ({activityCounts.call})</span>
+                    </button>
+                  )}
+
+                  {activityCounts.email > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActivityTypeFilter('email')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        activityTypeFilter === 'email'
+                          ? 'bg-purple-600 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <Mail className="w-3 h-3" />
+                      <span>Emails ({activityCounts.email})</span>
+                    </button>
+                  )}
+
+                  {activityCounts.meeting > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActivityTypeFilter('meeting')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        activityTypeFilter === 'meeting'
+                          ? 'bg-teal-600 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <Calendar className="w-3 h-3" />
+                      <span>Meetings ({activityCounts.meeting})</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Loading / Error States */}
+                {loadingActivities && (
+                  <div className="py-12 flex flex-col items-center justify-center gap-2.5 text-slate-400">
+                    <Loader2 className="w-7 h-7 text-[#EE3124] animate-spin" />
+                    <p className="text-xs font-semibold">Loading HubSpot company activities...</p>
+                  </div>
+                )}
+
+                {activitiesError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
+                    <span>{activitiesError}</span>
+                  </div>
+                )}
+
+                {/* Timeline Cards Feed */}
+                {!loadingActivities && !activitiesError && (
+                  <>
+                    {filteredActivities.length === 0 ? (
+                      <div className="py-12 text-center space-y-2 bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 p-6">
+                        <Activity className="w-8 h-8 text-slate-300 mx-auto" />
+                        <div className="font-extrabold text-xs text-slate-700">No activities found</div>
+                        <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+                          {activitySearchQuery
+                            ? `No activities match "${activitySearchQuery}".`
+                            : 'No tasks, notes, or activities are currently associated with this company in HubSpot CRM.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+                        {filteredActivities.map((act) => {
+                          const dateObj = act.timestamp ? new Date(act.timestamp) : null;
+                          const formattedDate = dateObj
+                            ? `${dateObj.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} at ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                            : '—';
+
+                          // Task Card
+                          if (act.type === 'task') {
+                            const isCompleted = act.status === 'COMPLETED';
+                            const isCollapsed = collapsedActivityIds.has(act.id);
+                            const dueDateObj = act.dueDate ? new Date(act.dueDate) : (act.timestamp ? new Date(act.timestamp) : null);
+                            const dueDateStr = dueDateObj ? dueDateObj.toLocaleDateString() : '—';
+                            const dueTimeStr = dueDateObj ? dueDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-slate-300 transition-all space-y-3"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div 
+                                    onClick={() => toggleActivityCollapse(act.id)}
+                                    className="flex items-center gap-1.5 font-bold text-xs text-slate-800 cursor-pointer select-none hover:text-slate-950"
+                                  >
+                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                                    <span>Task assigned to <strong className="text-slate-900">{getOwnerName(act.ownerId)}</strong></span>
+                                  </div>
+                                  <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium shrink-0">
+                                    <span>{formattedDate}</span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2.5 pl-5">
+                                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                                    isCompleted ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-600/30' : 'border-2 border-slate-300 text-transparent'
+                                  }`}>
+                                    <Check className="w-3.5 h-3.5" />
+                                  </div>
+                                  <span className={`text-xs ${
+                                    isCompleted ? 'line-through text-slate-500 font-semibold' : 'font-extrabold text-slate-900'
+                                  }`}>
+                                    {act.title}
+                                  </span>
+                                </div>
+
+                                {!isCollapsed && (
+                                  <>
+                                    <div className="flex flex-wrap items-center gap-4 text-xs pt-1 pl-5">
+                                      <div className="space-y-1">
+                                        <div className="text-[11px] font-semibold text-slate-500">Due date</div>
+                                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-medium text-xs">
+                                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                                          <span>{dueDateStr} {dueTimeStr}</span>
+                                        </div>
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <div className="text-[11px] font-semibold text-slate-500">Task Type</div>
+                                        <div className="font-extrabold text-slate-900">{act.taskType || 'To-do'}</div>
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <div className="text-[11px] font-semibold text-slate-500">Priority</div>
+                                        <div className="font-extrabold text-slate-900 inline-flex items-center gap-1.5">
+                                          <span className={`w-2 h-2 rounded-full ${act.priority === 'HIGH' ? 'bg-rose-500' : act.priority === 'MEDIUM' ? 'bg-amber-500' : 'bg-slate-300'}`} />
+                                          <span>{act.priority && act.priority !== 'NONE' ? act.priority : 'None'}</span>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {act.body && (
+                                      <div className="pt-2 pl-5 space-y-1.5">
+                                        <div className="text-[11px] font-bold text-slate-700">Task Notes</div>
+                                        <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed font-sans whitespace-pre-wrap">
+                                          {act.body}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          // Note Card
+                          if (act.type === 'note') {
+                            const isCollapsed = collapsedActivityIds.has(act.id);
+                            const noteAuthor = act.authorName || (act.ownerId ? getOwnerName(act.ownerId) : (selectedCompany?.created_by || 'Team Member'));
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-2.5 hover:border-slate-300 transition-all"
+                              >
+                                <div className="flex items-center justify-between text-xs">
+                                  <div 
+                                    onClick={() => toggleActivityCollapse(act.id)}
+                                    className="flex items-center gap-1.5 font-extrabold text-slate-900 cursor-pointer select-none hover:text-amber-700"
+                                  >
+                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                                    <span>Note by {noteAuthor}</span>
+                                  </div>
+                                  <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
+                                    <span>{formattedDate}</span>
+                                  </div>
+                                </div>
+
+                                {!isCollapsed && (
+                                  <div className="p-3 bg-amber-50/30 rounded-xl border border-amber-200/60 text-xs text-slate-800 font-medium leading-relaxed font-sans whitespace-pre-wrap">
+                                    {act.body || 'Empty note'}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          // Call Card
+                          if (act.type === 'call') {
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
+                              >
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  <span className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-700 font-black text-[11px] flex items-center gap-1">
+                                    <Phone className="w-3 h-3" />
+                                    <span>Call</span>
+                                  </span>
+                                  <span className="text-slate-800 font-semibold">{act.title || 'Logged Call'}</span>
+                                  {act.body && <span className="text-slate-500 truncate max-w-xs">{act.body}</span>}
+                                </div>
+                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
+                                  {formattedDate}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          // Email Card
+                          if (act.type === 'email') {
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
+                              >
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  <span className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-700 font-black text-[11px] flex items-center gap-1">
+                                    <Mail className="w-3 h-3" />
+                                    <span>Email</span>
+                                  </span>
+                                  <span className="text-slate-800 font-semibold">{act.title || 'Logged Email'}</span>
+                                  {act.body && <span className="text-slate-500 truncate max-w-xs">{act.body}</span>}
+                                </div>
+                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
+                                  {formattedDate}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          // Meeting Card
+                          if (act.type === 'meeting') {
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
+                              >
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  <span className="px-2.5 py-1 rounded-lg bg-teal-100 text-teal-700 font-black text-[11px] flex items-center gap-1">
+                                    <Calendar className="w-3 h-3" />
+                                    <span>Meeting</span>
+                                  </span>
+                                  <span className="text-slate-800 font-semibold">{act.title || 'Meeting'}</span>
+                                  {act.body && <span className="text-slate-500 truncate max-w-xs">{act.body}</span>}
+                                </div>
+                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
+                                  {formattedDate}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          // Creation Event Card
+                          if (act.type === 'created') {
+                            const creatorDisplay = act.creatorName || (selectedCompany && selectedCompany.created_by) || (act.ownerId ? getOwnerName(act.ownerId) : 'Local Form Bridge');
+                            const isHubSpotDirect = creatorDisplay === 'HubSpot CRM' || creatorDisplay === 'HubSpot Direct';
+                            const isPublicForm = creatorDisplay === 'Public Lead Form' || creatorDisplay === 'Website Form';
+
+                            let creationText;
+                            if (isPublicForm) {
+                              creationText = <>This company was created via <strong className="text-slate-900">Public Lead Form</strong></>;
+                            } else if (isHubSpotDirect) {
+                              creationText = <>This company was created in <strong className="text-slate-900">HubSpot CRM</strong></>;
+                            } else {
+                              creationText = <>This company was created by <strong className="text-slate-900">{creatorDisplay}</strong></>;
+                            }
+
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-black text-[11px]">
+                                    Created
+                                  </span>
+                                  <span className="text-slate-700 font-medium">
+                                    {creationText}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
+                                  {formattedDate}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          return null;
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Modal Actions Footer */}
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+              <a
+                href={`https://app.hubspot.com/contacts/245317936/record/0-2/${selectedCompany.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#EE3124] bg-orange-50 hover:bg-orange-100 border border-orange-200/80 transition-colors shadow-2xs"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open in HubSpot CRM</span>
+              </a>
+
+              <div className="flex items-center gap-2">
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = selectedCompany;
+                      setSelectedCompany(null);
+                      handleStartEdit(c);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit Company</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedCompany(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-md shadow-slate-900/10 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
           </div>
         </div>,
         document.body

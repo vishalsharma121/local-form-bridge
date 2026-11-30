@@ -5,6 +5,7 @@ import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
 import { getHubSpotOwnerIdByEmail, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getCompanyActivities } from '../lib/companyActivities.js';
 
 let companiesCache = null;
 let companiesCacheTime = 0;
@@ -110,6 +111,22 @@ export default async function handler(req, res) {
             if (!token) {
                 console.error('❌ [API]', MISSING_TOKEN_ERROR);
                 return res.status(500).json({ error: MISSING_TOKEN_ERROR });
+            }
+
+            // Action: Fetch live timeline activities for a specific company
+            if (req.query?.action === 'activities' && req.query?.companyId) {
+                try {
+                    const companyId = String(req.query.companyId);
+                    const activitiesData = await getCompanyActivities(companyId);
+                    return res.status(200).json({ success: true, ...activitiesData });
+                } catch (actErr) {
+                    console.error('🔥 [API/Companies] Failed to fetch company activities:', actErr);
+                    return res.status(500).json({ error: actErr.message || 'Failed to load company activities.' });
+                }
+            }
+
+            if (req.query?.refresh === 'true') {
+                invalidateCompaniesCache();
             }
 
             const nowComp = Date.now();
