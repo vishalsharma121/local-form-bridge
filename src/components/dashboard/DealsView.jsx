@@ -147,25 +147,43 @@ export default function DealsView({
     return () => { isMounted = false; };
   }, [isSuperAdmin]);
 
-  // Active pipelines from HubSpot API (with fallback if empty)
+  // Active pipelines from HubSpot API (with fallback if empty, prioritizing Upwork as default)
   const activePipelines = useMemo(() => {
     if (pipelines && pipelines.length > 0) return pipelines;
     return [
       {
+        id: '2741596885',
+        label: 'Upwork',
+        stages: [
+          { id: '4657038050', label: 'In Discussion' },
+          { id: '4657038051', label: 'Price Shared' },
+          { id: '4657038052', label: 'Follow Up 1' },
+          { id: '4657038053', label: 'Follow up 2' },
+          { id: '4657038054', label: 'Follow up 3' },
+          { id: '4657038055', label: 'Closed Won' },
+          { id: '4657038056', label: 'Closed Lost' }
+        ]
+      },
+      {
         id: 'default',
         label: 'Sales Pipeline',
         stages: [
-          { id: 'appointmentscheduled', label: 'On the Radar' },
-          { id: 'qualifiedtobuy', label: 'Demo stage' },
-          { id: 'presentationscheduled', label: 'Plant Visit stage' },
-          { id: 'decisionmakerboughtin', label: 'Qualification stage' },
-          { id: 'contractsent', label: 'Opportunity stage' },
-          { id: 'closedwon', label: 'Proposal Submitted stage' },
+          { id: 'appointmentscheduled', label: 'In Discussion' },
+          { id: 'qualifiedtobuy', label: 'Price Shared' },
+          { id: 'presentationscheduled', label: 'Follow Up 1' },
+          { id: 'decisionmakerboughtin', label: 'Follow up 2' },
+          { id: 'contractsent', label: 'Follow up 3' },
+          { id: 'closedwon', label: 'Closed Won' },
           { id: 'closedlost', label: 'Closed Lost' }
         ]
       }
     ];
   }, [pipelines]);
+
+  // Primary default pipeline is always Upwork
+  const defaultUpworkPipeline = useMemo(() => {
+    return activePipelines.find(p => p.label?.toLowerCase().includes('upwork') || p.id === '2741596885') || activePipelines[0];
+  }, [activePipelines]);
 
   // Helper to resolve human-readable pipeline label
   const getPipelineLabel = (pipeId) => {
@@ -723,11 +741,11 @@ export default function DealsView({
     }
   };
 
-  // Form state for creating a new deal matching HubSpot Screenshot 3
+  // Form state for creating a new deal matching HubSpot Screenshot 3 (Upwork as permanent default pipeline)
   const [newDealData, setNewDealData] = useState({
     dealname: '',
-    pipeline: 'default',
-    dealstage: 'appointmentscheduled',
+    pipeline: '2741596885',
+    dealstage: '4657038050',
     amount: '',
     closedate: getDefaultCloseDate(),
     hubspot_owner_id: '',
@@ -745,6 +763,22 @@ export default function DealsView({
     lineItem: '',
     quantity: 0
   });
+
+  // Whenever the activePipelines or defaultUpworkPipeline resolves, ensure Upwork is defaulted
+  useEffect(() => {
+    if (defaultUpworkPipeline) {
+      setNewDealData(prev => {
+        if (!prev.pipeline || prev.pipeline === 'default') {
+          return {
+            ...prev,
+            pipeline: defaultUpworkPipeline.id,
+            dealstage: defaultUpworkPipeline.stages[0]?.id || '4657038050'
+          };
+        }
+        return prev;
+      });
+    }
+  }, [defaultUpworkPipeline]);
 
   // Whenever the authenticated user is known/loaded, ensure newDealData defaults to the creator
   useEffect(() => {
@@ -1058,10 +1092,12 @@ export default function DealsView({
 
   const resetCreateDealModal = () => {
     setShowCreateModal(false);
+    const targetPipeline = defaultUpworkPipeline;
+    const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
     setNewDealData({
       dealname: '',
-      pipeline: activePipelines[0]?.id || 'default',
-      dealstage: activePipelines[0]?.stages[0]?.id || 'appointmentscheduled',
+      pipeline: targetPipeline?.id || '2741596885',
+      dealstage: targetStage,
       amount: '',
       closedate: getDefaultCloseDate(),
       hubspot_owner_id: '',
@@ -1092,17 +1128,20 @@ export default function DealsView({
   };
 
   const handleOpenCreateModal = () => {
-    if (currentUserId) {
-      setNewDealData(prev => ({
-        ...prev,
-        assigned_user_id: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
-          ? String(prev.assigned_user_ids[0])
-          : String(currentUserId),
-        assigned_user_ids: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
-          ? prev.assigned_user_ids
-          : [currentUserId]
-      }));
-    }
+    const targetPipeline = defaultUpworkPipeline;
+    const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
+
+    setNewDealData(prev => ({
+      ...prev,
+      pipeline: (prev.pipeline && prev.pipeline !== 'default') ? prev.pipeline : (targetPipeline?.id || '2741596885'),
+      dealstage: (prev.pipeline && prev.pipeline !== 'default') ? prev.dealstage : targetStage,
+      assigned_user_id: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
+        ? String(prev.assigned_user_ids[0])
+        : (currentUserId ? String(currentUserId) : ''),
+      assigned_user_ids: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
+        ? prev.assigned_user_ids
+        : (currentUserId ? [currentUserId] : [])
+    }));
     setShowCreateModal(true);
   };
 
@@ -1229,10 +1268,12 @@ export default function DealsView({
 
       if (addAnother) {
         setCreateSuccessMsg('Deal created successfully! Form reset for next deal.');
+        const targetPipeline = defaultUpworkPipeline;
+        const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
         setNewDealData({
           dealname: '',
-          pipeline: activePipelines[0]?.id || 'default',
-          dealstage: activePipelines[0]?.stages[0]?.id || 'appointmentscheduled',
+          pipeline: targetPipeline?.id || '2741596885',
+          dealstage: targetStage,
           amount: '',
           closedate: getDefaultCloseDate(),
           hubspot_owner_id: '',

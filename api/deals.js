@@ -426,11 +426,13 @@ export default async function handler(req, res) {
                 'Content-Type': 'application/json',
             };
 
-            const finalStage = dealstage?.toString().trim() || 'appointmentscheduled';
-
             const finalPipeline = (pipeline && typeof pipeline === 'string' && pipeline.trim())
                 ? pipeline.trim()
-                : 'default';
+                : '2741596885';
+
+            const finalStage = (dealstage && typeof dealstage === 'string' && dealstage.trim())
+                ? dealstage.trim()
+                : (finalPipeline === '2741596885' ? '4657038050' : 'appointmentscheduled');
 
             const parseNumericAmount = (val) => {
                 if (val === null || val === undefined) return '0';

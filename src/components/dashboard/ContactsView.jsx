@@ -456,9 +456,9 @@ export default function ContactsView({
     companyDomain: '',
     dealId: '',
     dealName: '',
-    dealStage: 'appointmentscheduled',
+    dealStage: '4657038050',
     dealAmount: '',
-    pipeline: 'default'
+    pipeline: '2741596885'
   };
 
   // Create Contact State
@@ -482,7 +482,7 @@ export default function ContactsView({
   const [dealSearchText, setDealSearchText] = useState('');
   const [isDealDropdownOpen, setIsDealDropdownOpen] = useState(false);
   const [isQuickCreateDealOpen, setIsQuickCreateDealOpen] = useState(false);
-  const [quickDealData, setQuickDealData] = useState({ name: '', amount: '', stage: 'appointmentscheduled', pipeline: 'default' });
+  const [quickDealData, setQuickDealData] = useState({ name: '', amount: '', stage: '4657038050', pipeline: '2741596885' });
   const [isCreatingDeal, setIsCreatingDeal] = useState(false);
   const [quickDealError, setQuickDealError] = useState('');
 
@@ -600,8 +600,8 @@ export default function ContactsView({
     setQuickDealData({
       name: defaultDealName,
       amount: '5000',
-      stage: 'appointmentscheduled',
-      pipeline: 'default'
+      stage: '4657038050',
+      pipeline: '2741596885'
     });
     setQuickDealError('');
     setIsQuickCreateDealOpen(true);
