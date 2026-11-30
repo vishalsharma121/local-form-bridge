@@ -463,10 +463,14 @@ export default function DealsView({
 
   // Helper to resolve human-readable owner name
   const getOwnerName = (ownerId) => {
-    if (!ownerId) return 'Hub Dev';
+    if (!ownerId) return 'No owner';
     const found = owners.find(o => String(o.id) === String(ownerId));
     if (found) {
-      return found.name || `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || 'Hub Dev';
+      return found.name || `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || 'HubSpot CRM';
+    }
+    const teamFound = teamMembers.find(m => String(m.id) === String(ownerId) || String(m.userId) === String(ownerId) || m.email === ownerId);
+    if (teamFound) {
+      return teamFound.name;
     }
     return `Owner #${ownerId}`;
   };
@@ -2027,7 +2031,7 @@ export default function DealsView({
                         onChange={(e) => setNewDealData({ ...newDealData, hubspot_owner_id: e.target.value })}
                         className="w-full appearance-none px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all cursor-pointer text-xs sm:text-sm pr-9"
                       >
-                        <option value="">Hub Dev</option>
+                        <option value="">No owner (Unassigned)</option>
                         {owners.map((o) => (
                           <option key={o.id} value={o.id}>
                             {o.name || `${o.firstName || ''} ${o.lastName || ''}`.trim() || o.email} {o.email ? `(${o.email})` : ''}
@@ -2781,7 +2785,7 @@ export default function DealsView({
                       onChange={(e) => setEditDealData({ ...editDealData, hubspot_owner_id: e.target.value })}
                       className="w-full px-2.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all cursor-pointer text-xs"
                     >
-                      <option value="">Hub Dev</option>
+                      <option value="">No Owner (Unassigned)</option>
                       {owners.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.name || o.email}
@@ -3508,6 +3512,7 @@ export default function DealsView({
                           // Note Card
                           if (act.type === 'note') {
                             const isCollapsed = collapsedActivityIds.has(act.id);
+                            const noteAuthor = act.authorName || (act.ownerId ? getOwnerName(act.ownerId) : (selectedDeal?.created_by || 'Team Member'));
                             return (
                               <div
                                 key={act.id}
@@ -3519,7 +3524,7 @@ export default function DealsView({
                                     className="flex items-center gap-1.5 font-extrabold text-slate-900 cursor-pointer select-none hover:text-amber-700"
                                   >
                                     <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
-                                    <span>Note by {getOwnerName(act.ownerId)}</span>
+                                    <span>Note by {noteAuthor}</span>
                                   </div>
                                   <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
                                     <span className="text-slate-500 hover:text-slate-700 cursor-pointer">Actions ▾</span>
@@ -3530,7 +3535,7 @@ export default function DealsView({
 
                                 {!isCollapsed && (
                                   <>
-                                    <div className="p-3 bg-amber-50/30 rounded-xl border border-amber-200/60 text-xs text-slate-800 font-medium leading-relaxed font-sans">
+                                    <div className="p-3 bg-amber-50/30 rounded-xl border border-amber-200/60 text-xs text-slate-800 font-medium leading-relaxed font-sans whitespace-pre-wrap">
                                       {act.body || 'Empty note'}
                                     </div>
 
@@ -3552,6 +3557,7 @@ export default function DealsView({
 
                           // Stage Change Card
                           if (act.type === 'stage_change') {
+                            const actorName = act.authorName || (act.updatedBy ? getOwnerName(act.updatedBy) : (selectedDeal?.created_by || 'Team Member'));
                             return (
                               <div
                                 key={act.id}
@@ -3562,7 +3568,7 @@ export default function DealsView({
                                     Deal Activity
                                   </span>
                                   <span className="text-slate-700 font-medium">
-                                    <strong className="text-slate-900">{getOwnerName(act.updatedBy)}</strong> moved{' '}
+                                    <strong className="text-slate-900">{actorName}</strong> moved{' '}
                                     <strong className="text-slate-900">{selectedDeal.dealname}</strong> to{' '}
                                     {getStageBadge(act.stageId, selectedDeal.pipeline)}
                                   </span>
@@ -3579,6 +3585,19 @@ export default function DealsView({
 
                           // Creation Event Card
                           if (act.type === 'created') {
+                            const creatorDisplay = act.creatorName || (selectedDeal && selectedDeal.created_by) || (act.ownerId ? getOwnerName(act.ownerId) : 'Local Form Bridge');
+                            const isHubSpotDirect = creatorDisplay === 'HubSpot CRM' || creatorDisplay === 'HubSpot Direct';
+                            const isPublicForm = creatorDisplay === 'Public Lead Form' || creatorDisplay === 'Website Form';
+
+                            let creationText;
+                            if (isPublicForm) {
+                              creationText = <>This deal was created via <strong className="text-slate-900">Public Lead Form</strong></>;
+                            } else if (isHubSpotDirect) {
+                              creationText = <>This deal was created from <strong className="text-slate-900">HubSpot CRM</strong></>;
+                            } else {
+                              creationText = <>This deal was created by <strong className="text-slate-900">{creatorDisplay}</strong></>;
+                            }
+
                             return (
                               <div
                                 key={act.id}
@@ -3589,7 +3608,7 @@ export default function DealsView({
                                     Created
                                   </span>
                                   <span className="text-slate-700 font-medium">
-                                    This deal was created by <strong className="text-slate-900">{getOwnerName(act.ownerId)}</strong>
+                                    {creationText}
                                   </span>
                                 </div>
                                 <span className="text-[11px] text-slate-400 shrink-0 font-medium">
