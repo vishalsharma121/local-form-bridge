@@ -40,6 +40,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { resolveStageName } from '../../utils/stageResolver';
 
 const getDefaultCloseDate = () => {
   const now = new Date();
@@ -200,25 +201,7 @@ export default function DealsView({
 
   // Helper to format stage badge with dynamic label and color
   const getStageBadge = (stageId, pipeId) => {
-    let label = stageId || 'Unknown';
-    let foundStage = null;
-    for (const p of activePipelines) {
-      const s = (p.stages || []).find(st => st.id === stageId);
-      if (s) {
-        foundStage = s;
-        break;
-      }
-    }
-
-    if (foundStage) {
-      label = foundStage.label;
-    } else {
-      label = (stageId || '')
-        .replace(/^hs-eco-trx-/, '')
-        .replace(/^hs-/, '')
-        .replace(/-/g, ' ')
-        .replace(/\b\w/g, l => l.toUpperCase());
-    }
+    const label = resolveStageName(stageId, activePipelines) || 'Unknown';
 
     const lower = (stageId || '').toLowerCase();
     const labelLower = (label || '').toLowerCase();
@@ -3573,7 +3556,7 @@ export default function DealsView({
                                   <span className="text-slate-700 font-medium">
                                     <strong className="text-slate-900">{actorName}</strong> moved{' '}
                                     <strong className="text-slate-900">{selectedDeal.dealname}</strong> to{' '}
-                                    {getStageBadge(act.stageId, selectedDeal.pipeline)}
+                                    {getStageBadge(act.stageName || act.stageId, selectedDeal.pipeline)}
                                   </span>
                                   <button type="button" className="text-blue-600 font-bold hover:underline cursor-pointer text-xs">
                                     View details

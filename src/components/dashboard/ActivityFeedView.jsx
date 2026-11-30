@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { getSourceBadge, getCreatorBadge } from './ContactsView';
 import { useAuth } from '../../context/AuthContext';
+import { renderFormattedActivityMessage } from '../../utils/stageResolver';
 
 function ActivityPropertiesCard({ activity }) {
   if (!activity) return null;
@@ -572,7 +573,7 @@ export default function ActivityFeedView({
 
                       <td className="px-4 py-4 font-medium text-slate-900">
                         <div className="max-w-[320px] sm:max-w-[420px] truncate text-xs font-semibold">
-                          {act.message}
+                          {renderFormattedActivityMessage(act.message)}
                         </div>
                         {act.entityInfo?.email && (
                           <span className="text-[11px] font-mono text-slate-500 block truncate">
@@ -754,9 +755,9 @@ export default function ActivityFeedView({
 
               <div>
                 <span className="text-xs font-bold text-slate-700 block mb-1">Message</span>
-                <p className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-slate-800 font-medium">
-                  {selectedActivity.message}
-                </p>
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-800 text-xs sm:text-sm font-medium leading-relaxed">
+                  {renderFormattedActivityMessage(selectedActivity.message)}
+                </div>
               </div>
 
               {/* Old vs New Diff Card */}

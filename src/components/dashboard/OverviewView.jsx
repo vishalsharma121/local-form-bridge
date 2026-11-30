@@ -25,60 +25,11 @@ import {
   Clock
 } from 'lucide-react';
 import { getSourceBadge, DEAL_STAGES } from './ContactsView';
-
-// Stage name formatter for human-readable HubSpot pipeline labels
-const STAGE_NAME_MAP = {
-  // Sales Pipeline (default)
-  appointmentscheduled: 'In Discussion',
-  qualifiedtobuy: 'Price Shared',
-  presentationscheduled: 'Follow Up 1',
-  decisionmakerboughtin: 'Follow up 2',
-  contractsent: 'Follow up 3',
-  closedwon: 'Closed Won',
-  closedlost: 'Closed Lost',
-  'hs-fco-trs-sold': 'Closed / Sold',
-  'hs_fco_trs_sold': 'Closed / Sold',
-
-  // Upwork Pipeline (2741596885)
-  '4657038050': 'In Discussion',
-  '4657038051': 'Price Shared',
-  '4657038052': 'Follow Up 1',
-  '4657038053': 'Follow up 2',
-  '4657038054': 'Follow up 3',
-  '4657038055': 'Closed Won',
-  '4657038056': 'Closed Lost',
-
-  // Wix Pipeline (2766123731)
-  '4694509293': 'New Lead',
-  '4694509294': 'Contacted',
-  '4694509286': 'In Discussion',
-  '4694509287': 'Price Shared',
-  '4694509288': 'Follow Up 1',
-  '4694509289': 'Follow up 2',
-  '4694509290': 'Follow up 3',
-  '4694509291': 'Closed Won',
-  '4694509292': 'Closed Lost',
-
-  // Client Delivery Pipeline (2773420741)
-  '4707771097': 'Onboarding',
-  '4707771098': 'In Progress',
-  '4707771099': 'Delivered',
-  '4707771100': 'Upsell / Retainer',
-  '4707771101': 'Dormant',
-  '4707771103': 'Cancelled'
-};
+import { STAGE_NAME_MAP, resolveStageName } from '../../utils/stageResolver';
 
 function formatDealStage(stage) {
   if (!stage) return 'General Pipeline';
-  const key = String(stage).toLowerCase().trim();
-  if (STAGE_NAME_MAP[key]) return STAGE_NAME_MAP[key];
-  if (STAGE_NAME_MAP[String(stage).trim()]) return STAGE_NAME_MAP[String(stage).trim()];
-  return stage
-    .replace(/^hs-eco-trx-/, '')
-    .replace(/^hs-/, '')
-    .replace(/[-_]/g, ' ')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/\b\w/g, (l) => l.toUpperCase());
+  return resolveStageName(stage) || 'General Pipeline';
 }
 
 function AnimatedNumber({ value, duration = 800 }) {
@@ -204,29 +155,7 @@ export default function OverviewView({
 
   // Helper to dynamically resolve stage labels from HubSpot pipelines or static map
   const resolveStageLabel = useCallback((stageId) => {
-    if (!stageId) return 'In Discussion';
-    const sId = String(stageId).trim();
-    const sLower = sId.toLowerCase();
-
-    // 1. Check live pipelines from HubSpot API
-    if (Array.isArray(pipelines)) {
-      for (const p of pipelines) {
-        const found = (p.stages || []).find(st => String(st.id) === sId || String(st.id).toLowerCase() === sLower);
-        if (found && found.label) return found.label;
-      }
-    }
-
-    // 2. Check known static map
-    if (STAGE_NAME_MAP[sId]) return STAGE_NAME_MAP[sId];
-    if (STAGE_NAME_MAP[sLower]) return STAGE_NAME_MAP[sLower];
-
-    // 3. Fallback cleanup
-    return sId
-      .replace(/^hs-eco-trx-/, '')
-      .replace(/^hs-/, '')
-      .replace(/[-_]/g, ' ')
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/\b\w/g, (l) => l.toUpperCase());
+    return resolveStageName(stageId, pipelines) || 'In Discussion';
   }, [pipelines]);
 
   // Pipeline Stage Distribution (Grouped by resolved human-readable stage label)

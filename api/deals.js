@@ -13,6 +13,7 @@ import {
     resolveDealHandlerFromHubSpot
 } from '../lib/hubspotDealHandlers.js';
 import { getDealActivities } from '../lib/dealActivities.js';
+import { resolveStageName, resolvePipelineName } from '../lib/stageResolver.js';
 
 let cachedPipelines = null;
 let lastPipelinesCheckTime = 0;
@@ -817,15 +818,19 @@ export default async function handler(req, res) {
             const oldPipeline = oldRecord.pipeline || 'default';
             const newPipeline = properties.pipeline !== undefined ? properties.pipeline : oldPipeline;
             if (newPipeline !== oldPipeline) {
-                changes.pipeline = { old: oldPipeline, new: newPipeline };
-                diffParts.push(`Pipeline ("${oldPipeline}" → "${newPipeline}")`);
+                const oldPipelineLabel = resolvePipelineName(oldPipeline);
+                const newPipelineLabel = resolvePipelineName(newPipeline);
+                changes.pipeline = { old: oldPipelineLabel, new: newPipelineLabel };
+                diffParts.push(`Pipeline ("${oldPipelineLabel}" → "${newPipelineLabel}")`);
             }
 
             const oldStage = oldRecord.dealstage || '';
             const newStage = properties.dealstage !== undefined ? properties.dealstage : oldStage;
             if (newStage !== oldStage) {
-                changes.dealstage = { old: oldStage || '—', new: newStage };
-                diffParts.push(`Stage ("${oldStage || '—'}" → "${newStage}")`);
+                const oldStageLabel = resolveStageName(oldStage) || oldStage || '—';
+                const newStageLabel = resolveStageName(newStage) || newStage || '—';
+                changes.dealstage = { old: oldStageLabel, new: newStageLabel };
+                diffParts.push(`Stage ("${oldStageLabel}" → "${newStageLabel}")`);
             }
 
             const oldAmount = oldRecord.amount || '0';
