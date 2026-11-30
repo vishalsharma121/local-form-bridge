@@ -466,6 +466,7 @@ function AdminDashboardContent() {
               contacts={filteredContacts}
               companies={filteredCompanies}
               deals={filteredDeals}
+              pipelines={pipelines}
               totalContactsCount={totalContactsCount}
               totalCompaniesCount={totalCompaniesCount}
               totalDealsCount={!isSuperAdmin ? filteredDeals.length : totalDealsCount}

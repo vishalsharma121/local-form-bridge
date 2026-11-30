@@ -119,6 +119,55 @@ export const DEAL_STAGES = [
   { value: 'closedlost', label: 'Closed Lost' }
 ];
 
+export function formatDealStageLabel(stageId, pipelines = []) {
+  if (!stageId) return 'In Discussion';
+  const sId = String(stageId).trim();
+  const sLower = sId.toLowerCase();
+
+  if (Array.isArray(pipelines)) {
+    for (const p of pipelines) {
+      const found = (p.stages || []).find(st => String(st.id) === sId || String(st.id).toLowerCase() === sLower);
+      if (found && found.label) return found.label;
+    }
+  }
+
+  const KNOWN_MAP = {
+    appointmentscheduled: 'In Discussion',
+    qualifiedtobuy: 'Price Shared',
+    presentationscheduled: 'Follow Up 1',
+    decisionmakerboughtin: 'Follow up 2',
+    contractsent: 'Follow up 3',
+    closedwon: 'Closed Won',
+    closedlost: 'Closed Lost',
+    '4657038050': 'In Discussion',
+    '4657038051': 'Price Shared',
+    '4657038052': 'Follow Up 1',
+    '4657038053': 'Follow up 2',
+    '4657038054': 'Follow up 3',
+    '4657038055': 'Closed Won',
+    '4657038056': 'Closed Lost',
+    '4694509293': 'New Lead',
+    '4694509294': 'Contacted',
+    '4694509286': 'In Discussion',
+    '4694509287': 'Price Shared',
+    '4694509288': 'Follow Up 1',
+    '4694509289': 'Follow up 2',
+    '4694509290': 'Follow up 3',
+    '4694509291': 'Closed Won',
+    '4694509292': 'Closed Lost',
+  };
+
+  if (KNOWN_MAP[sId]) return KNOWN_MAP[sId];
+  if (KNOWN_MAP[sLower]) return KNOWN_MAP[sLower];
+
+  return sId
+    .replace(/^hs-eco-trx-/, '')
+    .replace(/^hs-/, '')
+    .replace(/[-_]/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\b\w/g, (l) => l.toUpperCase());
+}
+
 export function getLifecycleBadge(stage) {
   const s = (stage || 'lead').toLowerCase().trim();
   const config = {
@@ -1723,7 +1772,7 @@ export default function ContactsView({
                       <div key={d.id} className="p-2 rounded-xl bg-white border border-emerald-100 flex items-center justify-between shadow-2xs">
                         <div>
                           <div className="font-bold text-xs text-slate-900">{d.dealname || d.name}</div>
-                          <div className="text-[10px] text-slate-500 font-semibold">{d.dealstage || 'Appointment Scheduled'}</div>
+                          <div className="text-[10px] text-slate-500 font-semibold">{formatDealStageLabel(d.dealstage, pipelines)}</div>
                         </div>
                         <div className="font-black text-xs text-emerald-700">
                           ${Number(d.amount || 0).toLocaleString()}
@@ -2752,7 +2801,7 @@ export default function ContactsView({
                             <div className="text-[11px] text-slate-700 min-w-0">
                               <span className="font-extrabold text-slate-900 truncate block">{quickDealExistingMatch.dealname || quickDealExistingMatch.name}</span>
                               <span className="text-[10px] text-slate-500 truncate block">
-                                Stage: {quickDealExistingMatch.dealstage || 'Appointment Scheduled'} • ${Number(quickDealExistingMatch.amount || 0).toLocaleString()}
+                                Stage: {formatDealStageLabel(quickDealExistingMatch.dealstage, pipelines)} • ${Number(quickDealExistingMatch.amount || 0).toLocaleString()}
                               </span>
                             </div>
                             <button
@@ -2884,7 +2933,7 @@ export default function ContactsView({
                           </div>
                           <div className="text-[11px] text-slate-500 font-medium truncate flex items-center gap-1.5 mt-0.5">
                             <span className="font-bold text-emerald-700">${Number(selectedDealObj.amount || 0).toLocaleString()}</span>
-                            <span className="text-slate-400">• Stage: {selectedDealObj.dealstage || 'Appointment Scheduled'}</span>
+                            <span className="text-slate-400">• Stage: {formatDealStageLabel(selectedDealObj.dealstage, pipelines)}</span>
                             <span className="text-slate-400">• ID: #{selectedDealObj.id}</span>
                           </div>
                         </div>
@@ -3025,7 +3074,7 @@ export default function ContactsView({
                                           </div>
                                           <div className="text-[11px] text-slate-400 font-medium truncate flex items-center gap-1.5">
                                             <span className="font-bold text-slate-700">${Number(d.amount || 0).toLocaleString()}</span>
-                                            <span>• {d.dealstage || 'Appointment Scheduled'}</span>
+                                            <span>• {formatDealStageLabel(d.dealstage, pipelines)}</span>
                                           </div>
                                         </div>
                                       </div>
