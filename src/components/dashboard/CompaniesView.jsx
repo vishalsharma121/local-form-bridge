@@ -175,6 +175,7 @@ export default function CompaniesView({
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [companyModalTab, setCompanyModalTab] = useState('about');
   const [companyActivities, setCompanyActivities] = useState([]);
+  const [companyDetailMeta, setCompanyDetailMeta] = useState(null);
   const [loadingActivities, setLoadingActivities] = useState(false);
   const [activitiesError, setActivitiesError] = useState('');
   const [activityTypeFilter, setActivityTypeFilter] = useState('ALL');
@@ -201,6 +202,13 @@ export default function CompaniesView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load company activities.');
       setCompanyActivities(data.activities || []);
+      setCompanyDetailMeta({
+        associatedContacts: data.associatedContacts || [],
+        associatedDeals: data.associatedDeals || [],
+        lifecycleStage: data.lifecycleStage || '',
+        leadStatus: data.leadStatus || '',
+        lastContacted: data.lastContacted || null
+      });
     } catch (err) {
       console.error('Failed to load company activities:', err);
       setActivitiesError(err.message || 'Failed to load company activities.');
@@ -214,6 +222,7 @@ export default function CompaniesView({
       fetchActivitiesForCompany(selectedCompany.id);
     } else {
       setCompanyActivities([]);
+      setCompanyDetailMeta(null);
       setCompanyModalTab('about');
       setActivitySearchQuery('');
       setActivityTypeFilter('ALL');
@@ -1889,7 +1898,7 @@ export default function CompaniesView({
       {/* Company Details & Activities Modal */}
       {selectedCompany && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-950/40 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[88vh] overflow-y-auto animate-modal-pop">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[90vh] overflow-y-auto animate-modal-pop">
             
             {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -1903,6 +1912,11 @@ export default function CompaniesView({
                   </h3>
                   <div className="flex flex-wrap items-center gap-2 mt-1">
                     <span className="text-xs text-slate-500 font-semibold">ID: #{selectedCompany.id}</span>
+                    {companyDetailMeta?.lifecycleStage && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
+                        {companyDetailMeta.lifecycleStage}
+                      </span>
+                    )}
                     {selectedCompany.domain && selectedCompany.domain !== '—' && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200 font-mono">
                         <Globe className="w-3 h-3 text-slate-400" />
@@ -1969,9 +1983,134 @@ export default function CompaniesView({
 
             {/* Content Details: About Company View */}
             {companyModalTab === 'about' && (
-              <div className="space-y-3.5 text-xs sm:text-sm">
+              <div className="space-y-4 text-xs sm:text-sm">
                 
-                {/* Domain & LinkedIn Banner */}
+                {/* 1. Key Information (Matching HubSpot CRM Left Panel) */}
+                <div className="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-2.5">
+                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Key Information</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200/70">
+                      <div className="text-[10px] uppercase font-semibold text-slate-400 mb-0.5">Company Owner</div>
+                      <div className="font-extrabold text-slate-900 truncate">
+                        {getOwnerName(selectedCompany.hubspot_owner_id)}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200/70">
+                      <div className="text-[10px] uppercase font-semibold text-slate-400 mb-0.5">Lifecycle Stage</div>
+                      <div className="font-extrabold text-blue-700 capitalize">
+                        {companyDetailMeta?.lifecycleStage || selectedCompany.lifecyclestage || 'Lead'}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200/70">
+                      <div className="text-[10px] uppercase font-semibold text-slate-400 mb-0.5">Lead Status</div>
+                      <div className="font-extrabold text-slate-700">
+                        {companyDetailMeta?.leadStatus || selectedCompany.hs_lead_status || '—'}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200/70">
+                      <div className="text-[10px] uppercase font-semibold text-slate-400 mb-0.5">Last Contacted</div>
+                      <div className="font-bold text-slate-800 text-[11px] truncate">
+                        {companyDetailMeta?.lastContacted ? (
+                          new Date(companyDetailMeta.lastContacted).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' + new Date(companyDetailMeta.lastContacted).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        ) : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Associated Contacts (Matching HubSpot CRM Right Panel Contacts) */}
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-blue-50/60 via-indigo-50/30 to-slate-50 border border-blue-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between text-blue-800">
+                    <div className="text-[10px] uppercase font-black tracking-wider flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Associated Contacts ({(companyDetailMeta?.associatedContacts || []).length})</span>
+                    </div>
+                    <span className="text-[10px] text-blue-600 font-medium">HubSpot CRM Links</span>
+                  </div>
+
+                  {loadingActivities ? (
+                    <div className="py-4 text-center text-slate-400 text-xs">Loading associated contacts...</div>
+                  ) : (companyDetailMeta?.associatedContacts || []).length === 0 ? (
+                    <div className="p-3 bg-white/80 rounded-xl border border-blue-100 text-center text-xs text-slate-500 font-medium">
+                      No contacts associated with this company in HubSpot CRM.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {companyDetailMeta.associatedContacts.map((ct) => (
+                        <div key={ct.id} className="p-3 rounded-xl bg-white border border-blue-100 shadow-2xs space-y-1 hover:border-blue-300 transition-all">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="min-w-0">
+                              <div className="font-extrabold text-xs text-slate-900 truncate">{ct.name}</div>
+                              {ct.jobTitle && (
+                                <div className="text-[11px] text-slate-500 truncate">{ct.jobTitle}</div>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-100 text-blue-800 shrink-0">
+                              #{ct.id}
+                            </span>
+                          </div>
+
+                          {ct.email && (
+                            <div className="flex items-center gap-1 pt-1 text-[11px] text-slate-600 truncate font-mono">
+                              <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                              <a href={`mailto:${ct.email}`} className="text-blue-600 hover:underline truncate">
+                                {ct.email}
+                              </a>
+                            </div>
+                          )}
+
+                          {ct.phone && (
+                            <div className="flex items-center gap-1 text-[11px] text-slate-600 font-mono">
+                              <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{ct.phone}</span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Associated Deals (Matching HubSpot CRM Right Panel Deals) */}
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-purple-50/60 via-pink-50/30 to-slate-50 border border-purple-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between text-purple-800">
+                    <div className="text-[10px] uppercase font-black tracking-wider flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-purple-600" />
+                      <span>Associated Deals ({(companyDetailMeta?.associatedDeals || []).length})</span>
+                    </div>
+                    <span className="text-[10px] text-purple-600 font-medium">Revenue Opportunities</span>
+                  </div>
+
+                  {(companyDetailMeta?.associatedDeals || []).length === 0 ? (
+                    <div className="p-3 bg-white/80 rounded-xl border border-purple-100 text-center text-xs text-slate-500 font-medium">
+                      No active revenue opportunities or deals currently associated with this company in HubSpot CRM.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {companyDetailMeta.associatedDeals.map((dl) => (
+                        <div key={dl.id} className="p-3 rounded-xl bg-white border border-purple-100 shadow-2xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-xs text-slate-900 truncate">{dl.name}</span>
+                            <span className="text-xs font-black text-emerald-700 font-mono">${dl.amount.toLocaleString()}</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                            <span>Stage: {dl.stage || 'In Discussion'}</span>
+                            <span>•</span>
+                            <span>ID: #{dl.id}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. Domain & Website Banner */}
                 <div className="p-3.5 rounded-2xl bg-gradient-to-r from-orange-50/70 via-amber-50/40 to-slate-50 border border-orange-200/80 space-y-2">
                   <div className="text-[10px] uppercase font-bold text-orange-700 flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
@@ -2024,7 +2163,7 @@ export default function CompaniesView({
                   </div>
                 </div>
 
-                {/* Company Size & Revenue */}
+                {/* 5. Company Size & Revenue */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
@@ -2049,7 +2188,7 @@ export default function CompaniesView({
                   </div>
                 </div>
 
-                {/* Industry & Company Type */}
+                {/* 6. Industry & Company Type */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
@@ -2072,7 +2211,7 @@ export default function CompaniesView({
                   </div>
                 </div>
 
-                {/* Location & Timezone */}
+                {/* 7. Location & Timezone */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
@@ -2095,19 +2234,8 @@ export default function CompaniesView({
                   </div>
                 </div>
 
-                {/* HubSpot Owner & Lead Source */}
+                {/* 8. Lead Source & Created By */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-blue-500" />
-                      <span>HubSpot Company Owner</span>
-                    </div>
-                    <div className="font-extrabold text-slate-900">
-                      {getOwnerName(selectedCompany.hubspot_owner_id)}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-medium">CRM Account Owner</div>
-                  </div>
-
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-amber-500" />
@@ -2117,10 +2245,7 @@ export default function CompaniesView({
                       {getSourceBadge(selectedCompany.lead_source, selectedCompany.created_by)}
                     </div>
                   </div>
-                </div>
 
-                {/* Created By & Created Date */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
                       <Globe className="w-3.5 h-3.5 text-indigo-500" />
@@ -2130,17 +2255,20 @@ export default function CompaniesView({
                       {getCreatorBadge(selectedCompany.created_by)}
                     </div>
                   </div>
+                </div>
 
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                {/* Created Date & Time */}
+                {selectedCompany.createdate && (
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-slate-500" />
                       <span>Created Date & Time</span>
                     </div>
                     <div className="text-xs font-bold text-slate-700">
-                      {selectedCompany.createdate ? `${new Date(selectedCompany.createdate).toLocaleDateString()} at ${new Date(selectedCompany.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '—'}
+                      {new Date(selectedCompany.createdate).toLocaleDateString()} at {new Date(selectedCompany.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* Description / Notes if any */}
                 {selectedCompany.description && (
@@ -2158,7 +2286,7 @@ export default function CompaniesView({
               </div>
             )}
 
-            {/* Company Activities Tab View */}
+            {/* Content Details: Company Activities Tab View */}
             {companyModalTab === 'activities' && (
               <div className="space-y-4 text-xs sm:text-sm">
                 
@@ -2168,7 +2296,7 @@ export default function CompaniesView({
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="Search activities, notes, tasks..."
+                      placeholder="Search activities, emails, notes, tasks..."
                       value={activitySearchQuery}
                       onChange={(e) => setActivitySearchQuery(e.target.value)}
                       className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] transition-all"
@@ -2189,7 +2317,7 @@ export default function CompaniesView({
                   </div>
                 </div>
 
-                {/* Sub-Filters Matching HubSpot */}
+                {/* Sub-Filters Matching HubSpot CRM */}
                 <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
                   <button
                     type="button"
@@ -2201,6 +2329,19 @@ export default function CompaniesView({
                     }`}
                   >
                     All activities ({companyActivities.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivityTypeFilter('email')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                      activityTypeFilter === 'email'
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Mail className="w-3 h-3" />
+                    <span>Emails ({activityCounts.email || 0})</span>
                   </button>
 
                   <button
@@ -2241,21 +2382,6 @@ export default function CompaniesView({
                     >
                       <Phone className="w-3 h-3" />
                       <span>Calls ({activityCounts.call})</span>
-                    </button>
-                  )}
-
-                  {activityCounts.email > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setActivityTypeFilter('email')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                        activityTypeFilter === 'email'
-                          ? 'bg-purple-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      <Mail className="w-3 h-3" />
-                      <span>Emails ({activityCounts.email})</span>
                     </button>
                   )}
 
@@ -2300,7 +2426,7 @@ export default function CompaniesView({
                         <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
                           {activitySearchQuery
                             ? `No activities match "${activitySearchQuery}".`
-                            : 'No tasks, notes, or activities are currently associated with this company in HubSpot CRM.'}
+                            : 'No emails, tasks, notes, or activities are currently associated with this company in HubSpot CRM.'}
                         </p>
                       </div>
                     ) : (
@@ -2311,7 +2437,58 @@ export default function CompaniesView({
                             ? `${dateObj.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} at ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                             : '—';
 
-                          // Task Card
+                          // 1. Email Card (Matching HubSpot CRM Email Timeline)
+                          if (act.type === 'email') {
+                            return (
+                              <div
+                                key={act.id}
+                                className="p-4 rounded-2xl bg-white border border-purple-200/90 shadow-2xs space-y-2.5 hover:border-purple-300 transition-all"
+                              >
+                                <div className="flex items-start justify-between gap-2 text-xs">
+                                  <div className="flex items-start gap-2.5">
+                                    <div className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 mt-0.5">
+                                      <Mail className="w-3.5 h-3.5" />
+                                    </div>
+                                    <div>
+                                      <div className="font-extrabold text-slate-900 text-xs sm:text-sm">
+                                        {act.title || 'Email'}
+                                      </div>
+                                      {act.recipientName && (
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 font-medium mt-0.5">
+                                          <span>to</span>
+                                          <strong className="text-slate-900">{act.recipientName}</strong>
+                                          {act.recipientJobTitle && (
+                                            <span className="text-slate-400">• {act.recipientJobTitle}</span>
+                                          )}
+                                          {act.recipientEmail && (
+                                            <a href={`mailto:${act.recipientEmail}`} className="text-purple-600 hover:underline">
+                                              ({act.recipientEmail})
+                                            </a>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="text-right shrink-0">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 mb-0.5">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                                      <span>Sent</span>
+                                    </span>
+                                    <div className="text-[10px] text-slate-400 font-medium">
+                                      {formattedDate}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="p-3 bg-purple-50/40 rounded-xl border border-purple-100/80 text-xs text-slate-700 leading-relaxed font-sans">
+                                  {act.body}
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          // 2. Task Card
                           if (act.type === 'task') {
                             const isCompleted = act.status === 'COMPLETED';
                             const isCollapsed = collapsedActivityIds.has(act.id);
@@ -2389,7 +2566,7 @@ export default function CompaniesView({
                             );
                           }
 
-                          // Note Card
+                          // 3. Note Card
                           if (act.type === 'note') {
                             const isCollapsed = collapsedActivityIds.has(act.id);
                             const noteAuthor = act.authorName || (act.ownerId ? getOwnerName(act.ownerId) : (selectedCompany?.created_by || 'Team Member'));
@@ -2420,7 +2597,7 @@ export default function CompaniesView({
                             );
                           }
 
-                          // Call Card
+                          // 4. Call Card
                           if (act.type === 'call') {
                             return (
                               <div
@@ -2442,29 +2619,7 @@ export default function CompaniesView({
                             );
                           }
 
-                          // Email Card
-                          if (act.type === 'email') {
-                            return (
-                              <div
-                                key={act.id}
-                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
-                              >
-                                <div className="flex items-center gap-2.5 flex-wrap">
-                                  <span className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-700 font-black text-[11px] flex items-center gap-1">
-                                    <Mail className="w-3 h-3" />
-                                    <span>Email</span>
-                                  </span>
-                                  <span className="text-slate-800 font-semibold">{act.title || 'Logged Email'}</span>
-                                  {act.body && <span className="text-slate-500 truncate max-w-xs">{act.body}</span>}
-                                </div>
-                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
-                                  {formattedDate}
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          // Meeting Card
+                          // 5. Meeting Card
                           if (act.type === 'meeting') {
                             return (
                               <div
@@ -2486,7 +2641,7 @@ export default function CompaniesView({
                             );
                           }
 
-                          // Creation Event Card
+                          // 6. Creation Event Card
                           if (act.type === 'created') {
                             const creatorDisplay = act.creatorName || (selectedCompany && selectedCompany.created_by) || (act.ownerId ? getOwnerName(act.ownerId) : 'Local Form Bridge');
                             const isHubSpotDirect = creatorDisplay === 'HubSpot CRM' || creatorDisplay === 'HubSpot Direct';
