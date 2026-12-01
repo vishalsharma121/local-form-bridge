@@ -76,6 +76,7 @@ export default function DealsView({
   const canCreate = can('create', 'deals');
   const canEdit = can('edit', 'deals');
   const canDelete = can('delete', 'deals');
+  const canEditHandlers = can('editHandlers', 'deals');
   const [searchQuery, setSearchQuery] = useState('');
   const [pipelineFilter, setPipelineFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('ALL');
@@ -684,13 +685,13 @@ export default function DealsView({
     setActionSuccess('');
 
     try {
-      const assignedIds = isSuperAdmin
+      const assignedIds = canEditHandlers
         ? (Array.isArray(editDealData.assigned_user_ids)
           ? editDealData.assigned_user_ids.map(Number)
           : (editDealData.assigned_user_id ? [Number(editDealData.assigned_user_id)] : []))
         : [];
 
-      const assignedMembers = isSuperAdmin ? teamMembers.filter(m => assignedIds.includes(Number(m.id))) : [];
+      const assignedMembers = canEditHandlers ? teamMembers.filter(m => assignedIds.includes(Number(m.id))) : [];
       const assignedNames = assignedMembers.map(m => m.name).join(', ');
       const assignedEmails = assignedMembers.map(m => m.email).filter(Boolean);
 
@@ -707,7 +708,7 @@ export default function DealsView({
         hs_priority: editDealData.hs_priority || ''
       };
 
-      if (isSuperAdmin) {
+      if (canEditHandlers) {
         editPayload.assigned_user_id = assignedIds[0] || null;
         editPayload.assigned_user_ids = assignedIds;
         editPayload.assigned_to = assignedNames || null;
@@ -732,7 +733,7 @@ export default function DealsView({
         hubspot_lead_source: Array.isArray(editDealData.deal_lead_source)
           ? editDealData.deal_lead_source.join(';')
           : (editDealData.deal_lead_source || ''),
-        ...(isSuperAdmin ? {
+        ...(canEditHandlers ? {
           assigned_user_ids: assignedIds,
           assigned_user_id: assignedIds[0] || null,
           assigned_to: assignedNames || null,
@@ -1541,8 +1542,8 @@ export default function DealsView({
                     let next = isChecked
                       ? normalizedIds.filter(id => id !== mId)
                       : [...normalizedIds, mId];
-                    // Ensure non-admins don't leave a self-created deal completely unassigned
-                    if (!isSuperAdmin && currentUserId && next.length === 0) {
+                    // Ensure non-admins without handler reassignment rights don't leave a deal completely unassigned
+                    if (!canEditHandlers && currentUserId && next.length === 0) {
                       next = [currentUserId];
                     }
                     onUpdateIds(next);
@@ -1994,7 +1995,7 @@ export default function DealsView({
 
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <div className="relative inline-block text-left">
-                          {isSuperAdmin ? (
+                          {canEditHandlers ? (
                             <button
                               type="button"
                               onClick={() => setAssignDropdownOpenDealId(assignDropdownOpenDealId === d.id ? null : d.id)}
@@ -2008,7 +2009,7 @@ export default function DealsView({
                             getHandlerBadge(d)
                           )}
 
-                          {isSuperAdmin && assignDropdownOpenDealId === d.id && (
+                          {canEditHandlers && assignDropdownOpenDealId === d.id && (
                             <>
                               <div
                                 className="fixed inset-0 z-40"
@@ -3222,7 +3223,7 @@ export default function DealsView({
                   </div>
                 </div>
 
-                {isSuperAdmin ? (
+                {canEditHandlers ? (
                   renderHandlerSelector(
                     editDealData.assigned_user_ids,
                     (next) => setEditDealData(prev => ({

@@ -362,8 +362,8 @@ export default async function handler(req, res) {
             // Action: Assign Deal(s) to a team member (Two-Way Sync with HubSpot `deal_handled_by`)
             if (req.body?.action === 'assign') {
                 const isSuperAdmin = auth.user?.role === 'super_admin' || auth.user?.role === 'super admin' || auth.user?.role === 'admin';
-                if (!isSuperAdmin) {
-                    return res.status(403).json({ error: 'Permission denied. Only managers/admins can assign deals.' });
+                if (!can(auth.user, 'editHandlers', 'deals')) {
+                    return res.status(403).json({ error: 'Permission denied. Your user permissions do not allow updating Deal Handled By.' });
                 }
 
                 const { dealId, dealIds, assignedUserId, assignedUserIds, assignedTo, assignedUserEmail } = req.body || {};
@@ -855,7 +855,7 @@ export default async function handler(req, res) {
                     : String(deal_lead_source || '').trim();
             }
 
-            if (isSuperAdmin && (req.body?.assigned_user_ids !== undefined || req.body?.assigned_user_id !== undefined || req.body?.assigned_to !== undefined)) {
+            if (can(auth.user, 'editHandlers', 'deals') && (req.body?.assigned_user_ids !== undefined || req.body?.assigned_user_id !== undefined || req.body?.assigned_to !== undefined)) {
                 const handlerIds = Array.isArray(req.body.assigned_user_ids)
                     ? req.body.assigned_user_ids.map(Number).filter(Boolean)
                     : (req.body.assigned_user_id ? [Number(req.body.assigned_user_id)] : []);

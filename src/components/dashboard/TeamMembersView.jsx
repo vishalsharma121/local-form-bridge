@@ -214,7 +214,8 @@ export default function TeamMembersView() {
           view: Boolean(addFormData.canAccessDeals),
           create: Boolean(addFormData.canAccessDeals && addFormData.accessLevel === 'full'),
           edit: Boolean(addFormData.canAccessDeals && addFormData.accessLevel === 'full'),
-          delete: Boolean(addFormData.canAccessDeals && addFormData.accessLevel === 'full')
+          delete: Boolean(addFormData.canAccessDeals && addFormData.accessLevel === 'full'),
+          editHandlers: false
         },
         activity: {
           view: Boolean(addFormData.canAccessActivity)
@@ -439,7 +440,8 @@ export default function TeamMembersView() {
         view: effective.deals?.view ?? true,
         create: effective.deals?.create ?? (u.role === 'user'),
         edit: effective.deals?.edit ?? (u.role === 'user'),
-        delete: effective.deals?.delete ?? (u.role === 'user')
+        delete: effective.deals?.delete ?? (u.role === 'user'),
+        editHandlers: effective.deals?.editHandlers ?? false
       },
       activity: {
         view: effective.activity?.view ?? true
@@ -473,7 +475,8 @@ export default function TeamMembersView() {
           view: nextView,
           ...(current.create !== undefined ? { create: nextView ? isUserRole : false } : {}),
           ...(current.edit !== undefined ? { edit: nextView ? isUserRole : false } : {}),
-          ...(current.delete !== undefined ? { delete: nextView ? isUserRole : false } : {})
+          ...(current.delete !== undefined ? { delete: nextView ? isUserRole : false } : {}),
+          ...(current.editHandlers !== undefined ? { editHandlers: nextView ? Boolean(current.editHandlers) : false } : {})
         }
       };
     });
@@ -502,7 +505,7 @@ export default function TeamMembersView() {
         return {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: true, create: true, edit: true, delete: true },
-          deals: { view: true, create: true, edit: true, delete: true },
+          deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -512,7 +515,7 @@ export default function TeamMembersView() {
         return {
           contacts: { view: true, create: false, edit: false, delete: false },
           companies: { view: true, create: false, edit: false, delete: false },
-          deals: { view: true, create: false, edit: false, delete: false },
+          deals: { view: true, create: false, edit: false, delete: false, editHandlers: false },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -522,7 +525,7 @@ export default function TeamMembersView() {
         return {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: false, create: false, edit: false, delete: false },
-          deals: { view: true, create: true, edit: true, delete: true },
+          deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -2037,7 +2040,8 @@ export default function TeamMembersView() {
                                       View ({userPermsDraft.deals.view ? 'All deals' : 'None'}), 
                                       Create ({userPermsDraft.deals.create ? 'Allowed' : 'Disallowed'}), 
                                       Edit ({userPermsDraft.deals.edit ? 'All deals' : 'None'}), 
-                                      Delete ({userPermsDraft.deals.delete ? 'All deals' : 'None'})
+                                      Delete ({userPermsDraft.deals.delete ? 'All deals' : 'None'}), 
+                                      Edit Handlers ({userPermsDraft.deals.editHandlers ? 'Allowed' : 'Admin Only'})
                                     </span>
                                   ) : (
                                     <span className="text-rose-500 font-bold">Access Disabled</span>
@@ -2112,6 +2116,19 @@ export default function TeamMembersView() {
                                 <div>
                                   <strong className="block text-slate-900 font-bold">Delete Deals</strong>
                                   <span className="text-[11px] text-slate-500">Remove deals from pipelines</span>
+                                </div>
+                              </label>
+
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer sm:col-span-2 pt-2 border-t border-slate-200/70">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(userPermsDraft.deals?.editHandlers)}
+                                  onChange={() => handleToggleAction('deals', 'editHandlers')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">Edit Deal Handled By</strong>
+                                  <span className="text-[11px] text-slate-500">Allow team member to update Assigned Sales Team Members on deals</span>
                                 </div>
                               </label>
                             </div>
@@ -2204,6 +2221,7 @@ export default function TeamMembersView() {
                         if (mod.create) actions.push('Create');
                         if (mod.edit) actions.push('Edit');
                         if (mod.delete) actions.push('Delete');
+                        if (mod.editHandlers) actions.push('Edit Handlers');
                         return `Enabled (${actions.join(', ')})`;
                       };
                       return (
