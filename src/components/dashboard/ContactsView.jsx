@@ -1180,11 +1180,11 @@ export default function ContactsView({
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
       {/* Top Filter & Action Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] shrink-0">
-        {/* Left: Search & Filters */}
-        <div className="flex flex-wrap items-center gap-3 flex-1">
+      <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] space-y-2.5 shrink-0">
+        {/* Row 1: Search + Primary Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           {/* Search Bar */}
-          <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -1194,10 +1194,11 @@ export default function ContactsView({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
+              className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
             />
             {searchQuery && (
-              <button 
+              <button
+                type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
@@ -1205,6 +1206,47 @@ export default function ContactsView({
               </button>
             )}
           </div>
+
+          {/* Right Actions: Table Settings, Export & Create Contact Button */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <TableSettingsButton
+              onClick={() => setIsSettingsOpen(true)}
+              visibleCount={visibleColumns.length}
+              totalCount={CONTACT_TABLE_COLUMNS.length}
+            />
+            {onExportCSV && (
+              <button
+                onClick={() => onExportCSV(filteredContacts)}
+                className="px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Export Current Page as CSV"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Export CSV</span>
+              </button>
+            )}
+
+            {canCreate && (
+              <button
+                onClick={() => {
+                  setCreateErrorMsg('');
+                  setCreateSuccessMsg('');
+                  setNewContactData(prev => {
+                    const isCurrentValid = owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                    return isCurrentValid ? prev : { ...prev, hubspot_owner_id: defaultValidOwnerId };
+                  });
+                  setShowCreateContactModal(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create HubSpot Contact</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Filters */}
+        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
 
           {/* Lifecycle Filter */}
           <div className="relative">
@@ -1406,44 +1448,6 @@ export default function ContactsView({
             </select>
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
-        </div>
-
-        {/* Right Actions: Table Settings, Export & Create Contact Button */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <TableSettingsButton
-            onClick={() => setIsSettingsOpen(true)}
-            visibleCount={visibleColumns.length}
-            totalCount={CONTACT_TABLE_COLUMNS.length}
-          />
-          {onExportCSV && (
-            <button
-              onClick={() => onExportCSV(filteredContacts)}
-              className="px-3.5 py-2.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-700 text-xs font-bold transition-all flex items-center gap-2 shadow-2xs cursor-pointer"
-              title="Export Current Page as CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">Export CSV</span>
-            </button>
-          )}
-
-          {/* Create HubSpot Contact Button */}
-          {canCreate && (
-            <button
-              onClick={() => {
-                setCreateErrorMsg('');
-                setCreateSuccessMsg('');
-                setNewContactData(prev => {
-                  const isCurrentValid = owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
-                  return isCurrentValid ? prev : { ...prev, hubspot_owner_id: defaultValidOwnerId };
-                });
-                setShowCreateContactModal(true);
-              }}
-              className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center gap-2 shrink-0 cursor-pointer active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create HubSpot Contact</span>
-            </button>
-          )}
         </div>
       </div>
 

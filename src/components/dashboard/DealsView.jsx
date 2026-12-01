@@ -1600,27 +1600,55 @@ export default function DealsView({
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
       {/* Top Controls Bar */}
-      <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shrink-0">
-        {/* Search */}
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search deals by name, pipeline, or stage..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
-          />
+      <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] space-y-2.5 shrink-0">
+        {/* Row 1: Search + Primary Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search deals by name, pipeline, or stage..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full pl-10 pr-8 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <TableSettingsButton
+              onClick={() => setIsSettingsOpen(true)}
+              visibleCount={visibleColumns.length}
+              totalCount={DEAL_TABLE_COLUMNS.length}
+            />
+            {canCreate && (
+              <button
+                onClick={handleOpenCreateModal}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create HubSpot Deal</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Filters & Actions */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Row 2: Filter Dropdowns */}
+        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
           {/* Pipeline Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={pipelineFilter}
               onChange={(e) => {
@@ -1641,8 +1669,8 @@ export default function DealsView({
 
           {/* Handled By Filter (Admins) */}
           {isSuperAdmin && (
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-              <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+              <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 value={handlerFilter}
                 onChange={(e) => {
@@ -1664,8 +1692,8 @@ export default function DealsView({
           )}
 
           {/* Stage Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Layers className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+            <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={stageFilter}
               onChange={(e) => {
@@ -1687,8 +1715,8 @@ export default function DealsView({
           </div>
 
           {/* Sync Origin Filter (Bridge Portal, HubSpot Direct, etc.) */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Globe className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={selectedSourceFilter}
               onChange={(e) => {
@@ -1708,8 +1736,8 @@ export default function DealsView({
 
           {/* Lead Source Filter (HubSpot Acquisition Channel: Upwork, Wix, Dribble, etc.) */}
           {availableLeadSourcesList.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-              <Tag className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+              <Tag className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 value={leadSourceFilter}
                 onChange={(e) => {
@@ -1729,8 +1757,8 @@ export default function DealsView({
           )}
 
           {/* Sort By Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={sortBy}
               onChange={(e) => {
@@ -1746,23 +1774,6 @@ export default function DealsView({
               <option value="name_asc">Name (A-Z)</option>
             </select>
           </div>
-
-          {/* Table Settings Button */}
-          <TableSettingsButton
-            onClick={() => setIsSettingsOpen(true)}
-            visibleCount={visibleColumns.length}
-            totalCount={DEAL_TABLE_COLUMNS.length}
-          />
-
-          {canCreate && (
-            <button
-              onClick={handleOpenCreateModal}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create HubSpot Deal</span>
-            </button>
-          )}
         </div>
       </div>
 

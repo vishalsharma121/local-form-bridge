@@ -724,11 +724,11 @@ export default function CompaniesView({
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
       {/* Controls Bar */}
-      <div className="bg-white p-3.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-          {/* Search Bar */}
-          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] space-y-2.5 shrink-0">
+        {/* Row 1: Search + Primary Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search companies by name, domain, city..."
@@ -737,17 +737,39 @@ export default function CompaniesView({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
+              className="w-full pl-10 pr-8 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
             />
             {searchQuery && (
-              <button 
+              <button
+                type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <TableSettingsButton
+              onClick={() => setIsSettingsOpen(true)}
+              visibleCount={visibleColumns.length}
+              totalCount={COMPANY_TABLE_COLUMNS.length}
+            />
+            {canCreate && (
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create HubSpot Company</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Filter Dropdowns */}
+        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
 
           {/* 1. Source Filter (Authentic sources with live counts) */}
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 text-xs shadow-inner">
@@ -864,23 +886,6 @@ export default function CompaniesView({
               <option value="name_desc">Name (Z-A)</option>
             </select>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <TableSettingsButton
-            onClick={() => setIsSettingsOpen(true)}
-            visibleCount={visibleColumns.length}
-            totalCount={COMPANY_TABLE_COLUMNS.length}
-          />
-          {canCreate && (
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create HubSpot Company</span>
-            </button>
-          )}
         </div>
       </div>
 
