@@ -1,13 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { getSourceBadge, getCreatorBadge, getNormalizedSource } from './ContactsView';
-import { 
-  Briefcase, 
-  Search, 
-  Plus, 
-  Filter, 
-  Building2, 
-  CheckCircle2, 
+import {
+  Briefcase,
+  Search,
+  Plus,
+  Filter,
+  Building2,
+  CheckCircle2,
   X,
   ChevronLeft,
   ChevronRight,
@@ -66,6 +66,7 @@ export default function DealsView({
   onRefreshContacts,
   onRefreshCompanies,
   onDealCreated,
+  onDealDeleted,
   onCompanyCreated,
   onContactCreated,
   adminKey
@@ -240,9 +241,9 @@ export default function DealsView({
   const getHandlerBadge = (d) => {
     const rawHandlers = (d.assigned_handlers && d.assigned_handlers.length > 0)
       ? d.assigned_handlers
-      : (d.assigned_to 
-          ? d.assigned_to.split(',').map(name => ({ id: d.assigned_user_id, name: name.trim() })).filter(h => h.name)
-          : []);
+      : (d.assigned_to
+        ? d.assigned_to.split(',').map(name => ({ id: d.assigned_user_id, name: name.trim() })).filter(h => h.name)
+        : []);
 
     if (rawHandlers.length === 0) {
       return (
@@ -299,7 +300,7 @@ export default function DealsView({
 
     // Multiple handlers badge with stacked avatar bubbles
     return (
-      <span 
+      <span
         className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200/80 shadow-2xs font-extrabold text-xs"
         title={tooltipText}
       >
@@ -662,8 +663,8 @@ export default function DealsView({
     try {
       const assignedIds = isSuperAdmin
         ? (Array.isArray(editDealData.assigned_user_ids)
-            ? editDealData.assigned_user_ids.map(Number)
-            : (editDealData.assigned_user_id ? [Number(editDealData.assigned_user_id)] : []))
+          ? editDealData.assigned_user_ids.map(Number)
+          : (editDealData.assigned_user_id ? [Number(editDealData.assigned_user_id)] : []))
         : [];
 
       const assignedMembers = isSuperAdmin ? teamMembers.filter(m => assignedIds.includes(Number(m.id))) : [];
@@ -750,12 +751,13 @@ export default function DealsView({
         throw new Error(data.error || data.message || 'Failed to delete deal from HubSpot.');
       }
 
+      if (onDealDeleted) onDealDeleted(deletingDeal.id);
       setActionSuccess('Deal deleted successfully!');
       setTimeout(() => {
         setDeletingDeal(null);
         setActionSuccess('');
         if (onRefreshDeals) onRefreshDeals();
-      }, 1200);
+      }, 400);
     } catch (err) {
       setActionError(err.message || 'Error deleting deal.');
     } finally {
@@ -1298,12 +1300,12 @@ export default function DealsView({
         handlerFilter === 'ALL'
           ? true
           : handlerFilter === 'UNASSIGNED'
-          ? (!d.assigned_user_id && !d.assigned_to && (!d.assigned_user_ids || d.assigned_user_ids.length === 0))
-          : handlerFilter === 'ASSIGNED'
-          ? Boolean(d.assigned_user_id || d.assigned_to || (d.assigned_user_ids && d.assigned_user_ids.length > 0))
-          : (d.assigned_user_ids && d.assigned_user_ids.map(String).includes(String(handlerFilter))) ||
-            (d.assigned_user_id && String(d.assigned_user_id) === String(handlerFilter)) ||
-            (d.assigned_to && d.assigned_to.toLowerCase().includes(String(handlerFilter).toLowerCase()));
+            ? (!d.assigned_user_id && !d.assigned_to && (!d.assigned_user_ids || d.assigned_user_ids.length === 0))
+            : handlerFilter === 'ASSIGNED'
+              ? Boolean(d.assigned_user_id || d.assigned_to || (d.assigned_user_ids && d.assigned_user_ids.length > 0))
+              : (d.assigned_user_ids && d.assigned_user_ids.map(String).includes(String(handlerFilter))) ||
+              (d.assigned_user_id && String(d.assigned_user_id) === String(handlerFilter)) ||
+              (d.assigned_to && d.assigned_to.toLowerCase().includes(String(handlerFilter).toLowerCase()));
 
       return matchesQuery && matchesPipeline && matchesStage && matchesSource && matchesLeadSource && matchesHandler;
     });
@@ -1508,18 +1510,16 @@ export default function DealsView({
                     }
                     onUpdateIds(next);
                   }}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                    isChecked
-                      ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:bg-purple-50/40'
-                  }`}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isChecked
+                    ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:bg-purple-50/40'
+                    }`}
                 >
                   {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
                   <span>{m.name}</span>
                   {isSelf && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
-                      isChecked ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-700'
-                    }`}>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${isChecked ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-700'
+                      }`}>
                       You
                     </span>
                   )}
@@ -1772,11 +1772,10 @@ export default function DealsView({
       {/* Deal Assignment Sync Feedback Banner */}
       {assignStatusMsg && (
         <div
-          className={`px-4 py-2.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 animate-fade-in shrink-0 ${
-            assignStatusMsg.type === 'error'
-              ? 'bg-rose-50 border-rose-200 text-rose-800'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-          }`}
+          className={`px-4 py-2.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 animate-fade-in shrink-0 ${assignStatusMsg.type === 'error'
+            ? 'bg-rose-50 border-rose-200 text-rose-800'
+            : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
         >
           <div className="flex items-center gap-2">
             {assignStatusMsg.type === 'error' ? (
@@ -1862,7 +1861,7 @@ export default function DealsView({
               {!isSuperAdmin ? 'No self-created deals found' : 'No HubSpot deals found'}
             </p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              {!isSuperAdmin 
+              {!isSuperAdmin
                 ? 'Only deals created by your account are displayed in this view. Create your first deal to start tracking your sales pipeline.'
                 : 'Create a new deal or associate deals with contacts/companies.'
               }
@@ -1941,7 +1940,7 @@ export default function DealsView({
                             <Briefcase className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <span 
+                            <span
                               onClick={() => setSelectedDeal(d)}
                               className="truncate max-w-[200px] font-extrabold block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer hover:underline"
                               title="Click to view deal details"
@@ -1973,8 +1972,8 @@ export default function DealsView({
 
                           {isSuperAdmin && assignDropdownOpenDealId === d.id && (
                             <>
-                              <div 
-                                className="fixed inset-0 z-40" 
+                              <div
+                                className="fixed inset-0 z-40"
                                 onClick={() => setAssignDropdownOpenDealId(null)}
                               />
                               <div className="absolute left-0 mt-1.5 w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 py-2 animate-modal-pop text-xs">
@@ -2015,19 +2014,17 @@ export default function DealsView({
                                         <div
                                           key={m.id}
                                           onClick={() => handleToggleDealHandler(d, m)}
-                                          className={`w-full text-left px-2.5 py-1.5 rounded-xl flex items-center justify-between transition-all cursor-pointer select-none ${
-                                            isSelected 
-                                              ? 'bg-purple-50 text-purple-900 font-bold border border-purple-200/60 shadow-2xs' 
-                                              : 'text-slate-700 hover:bg-slate-50 font-medium'
-                                          }`}
+                                          className={`w-full text-left px-2.5 py-1.5 rounded-xl flex items-center justify-between transition-all cursor-pointer select-none ${isSelected
+                                            ? 'bg-purple-50 text-purple-900 font-bold border border-purple-200/60 shadow-2xs'
+                                            : 'text-slate-700 hover:bg-slate-50 font-medium'
+                                            }`}
                                         >
                                           <div className="flex items-center gap-2 truncate pr-2">
                                             {/* Multi-select Checkbox */}
-                                            <div className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-all ${
-                                              isSelected 
-                                                ? 'bg-purple-600 border-purple-600 text-white shadow-2xs' 
-                                                : 'border-slate-300 bg-white hover:border-purple-400'
-                                            }`}>
+                                            <div className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-all ${isSelected
+                                              ? 'bg-purple-600 border-purple-600 text-white shadow-2xs'
+                                              : 'border-slate-300 bg-white hover:border-purple-400'
+                                              }`}>
                                               {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                                             </div>
                                             {/* Avatar */}
@@ -2224,14 +2221,14 @@ export default function DealsView({
       {showCreateModal && createPortal(
         <div className="fixed inset-0 z-[9999] overflow-hidden">
           {/* Backdrop overlay */}
-          <div 
+          <div
             onClick={resetCreateDealModal}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-fade-in" 
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-fade-in"
           />
 
           {/* Right Slide-over Panel matching HubSpot */}
           <div className="fixed inset-y-0 right-0 w-full sm:max-w-xl md:max-w-[560px] bg-white shadow-2xl flex flex-col z-[10000] border-l border-slate-200 animate-slide-left">
-            
+
             {/* Drawer Header */}
             <div className="px-6 py-4.5 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white">
               <h2 className="font-bold text-lg sm:text-xl text-slate-900 tracking-tight">Create Deal</h2>
@@ -2406,11 +2403,10 @@ export default function DealsView({
                                 return { ...prev, deal_lead_source: next };
                               });
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
-                              isChecked
-                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                                : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
-                            }`}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${isChecked
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
+                              }`}
                           >
                             {isChecked && <Check className="w-3 h-3" />}
                             <span>{src.label}</span>
@@ -2920,11 +2916,10 @@ export default function DealsView({
                       type="submit"
                       form="create-deal-form"
                       disabled={isBlocked}
-                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all ${
-                        isBlocked
-                          ? 'bg-[#f5f8fa] text-[#b0c1d4] border border-[#cbd6e2] cursor-not-allowed'
-                          : 'bg-[#00A389] hover:bg-[#008f77] text-white shadow-xs cursor-pointer'
-                      }`}
+                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all ${isBlocked
+                        ? 'bg-[#f5f8fa] text-[#b0c1d4] border border-[#cbd6e2] cursor-not-allowed'
+                        : 'bg-[#00A389] hover:bg-[#008f77] text-white shadow-xs cursor-pointer'
+                        }`}
                     >
                       {isSubmitting ? 'Creating...' : 'Create'}
                     </button>
@@ -2933,11 +2928,10 @@ export default function DealsView({
                       type="button"
                       onClick={(e) => handleCreateDealSubmit(e, true)}
                       disabled={isBlocked}
-                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all ${
-                        isBlocked
-                          ? 'bg-[#f5f8fa] text-[#b0c1d4] border border-[#cbd6e2] cursor-not-allowed'
-                          : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 shadow-2xs cursor-pointer'
-                      }`}
+                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all ${isBlocked
+                        ? 'bg-[#f5f8fa] text-[#b0c1d4] border border-[#cbd6e2] cursor-not-allowed'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 shadow-2xs cursor-pointer'
+                        }`}
                     >
                       Create and add another
                     </button>
@@ -3147,11 +3141,10 @@ export default function DealsView({
                               return { ...prev, deal_lead_source: next };
                             });
                           }}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
-                            isChecked
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
-                          }`}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${isChecked
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
+                            }`}
                         >
                           {isChecked && <Check className="w-3 h-3" />}
                           <span>{src.label}</span>
@@ -3277,7 +3270,7 @@ export default function DealsView({
       {selectedDeal && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-950/40 backdrop-blur-sm animate-fade-in overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-xl w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[88vh] overflow-y-auto animate-modal-pop">
-            
+
             {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3 min-w-0">
@@ -3311,11 +3304,10 @@ export default function DealsView({
               <button
                 type="button"
                 onClick={() => setDealModalTab('about')}
-                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  dealModalTab === 'about'
-                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
-                }`}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${dealModalTab === 'about'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                  }`}
               >
                 <FileText className="w-3.5 h-3.5 text-amber-500" />
                 <span>About Deal</span>
@@ -3324,19 +3316,17 @@ export default function DealsView({
               <button
                 type="button"
                 onClick={() => setDealModalTab('activities')}
-                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  dealModalTab === 'activities'
-                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
-                }`}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${dealModalTab === 'activities'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                  }`}
               >
                 <Activity className="w-3.5 h-3.5 text-[#EE3124]" />
                 <span>Deal Activities</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                  dealModalTab === 'activities'
-                    ? 'bg-orange-100 text-[#EE3124]'
-                    : 'bg-slate-200 text-slate-600'
-                }`}>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${dealModalTab === 'activities'
+                  ? 'bg-orange-100 text-[#EE3124]'
+                  : 'bg-slate-200 text-slate-600'
+                  }`}>
                   {loadingActivities ? '...' : dealActivities.length}
                 </span>
               </button>
@@ -3344,186 +3334,186 @@ export default function DealsView({
 
             {/* Content Details: About Deal View */}
             {dealModalTab === 'about' && (
-            <div className="space-y-3.5 text-xs sm:text-sm">
-              
-              {/* Amount & Projected Close Date Banner */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-emerald-700 flex items-center gap-1.5">
-                    <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Deal Amount</span>
-                  </div>
-                  <div className="text-xl font-black text-emerald-700 font-mono">
-                    ${Number(selectedDeal.amount || 0).toLocaleString()}
-                  </div>
-                  <div className="text-[10px] text-emerald-600 font-medium">HubSpot CRM Value</div>
-                </div>
+              <div className="space-y-3.5 text-xs sm:text-sm">
 
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-blue-500" />
-                    <span>Projected Close Date</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900 text-sm">
-                    {formatDate(selectedDeal.closedate)}
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-medium">Target close date</div>
-                </div>
-              </div>
-
-              {/* Deal Handled By & HubSpot Owner */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-purple-500" />
-                    <span>Deal Handled By</span>
-                  </div>
-                  <div>
-                    {getHandlerBadge(selectedDeal)}
-                  </div>
-                  {selectedDeal.assigned_to && (
-                    <div className="text-[11px] font-semibold text-slate-600 truncate" title={selectedDeal.assigned_to}>
-                      {selectedDeal.assigned_to}
+                {/* Amount & Projected Close Date Banner */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-emerald-700 flex items-center gap-1.5">
+                      <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Deal Amount</span>
                     </div>
-                  )}
-                  {selectedDeal.assigned_user_email && (
-                    <div className="text-[10px] text-slate-400 truncate">{selectedDeal.assigned_user_email}</div>
-                  )}
-                </div>
+                    <div className="text-xl font-black text-emerald-700 font-mono">
+                      ${Number(selectedDeal.amount || 0).toLocaleString()}
+                    </div>
+                    <div className="text-[10px] text-emerald-600 font-medium">HubSpot CRM Value</div>
+                  </div>
 
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-blue-500" />
-                    <span>HubSpot Deal Owner</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900">
-                    {getOwnerName(selectedDeal.hubspot_owner_id)}
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-medium">HubSpot CRM Owner</div>
-                </div>
-              </div>
-
-              {/* Lead Source & Created By */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Lead Source</span>
-                  </div>
-                  <div>
-                    {getSourceBadge(selectedDeal.lead_source, selectedDeal.created_by)}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Projected Close Date</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900 text-sm">
+                      {formatDate(selectedDeal.closedate)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-medium">Target close date</div>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Created By / Ingestion</span>
-                  </div>
-                  <div>
-                    {getCreatorBadge(selectedDeal.created_by)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Deal Type & Priority */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-teal-500" />
-                    <span>Deal Type</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900 capitalize">
-                    {selectedDeal.dealtype ? selectedDeal.dealtype.replace(/([a-z])([A-Z])/g, '$1 $2') : '—'}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-rose-500" />
-                    <span>Priority</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900 capitalize">
-                    {selectedDeal.hs_priority || 'Normal'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Created Date & Time */}
-              {selectedDeal.createdate && (
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Created Date & Time</span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-700">
-                    {formatDateTime(selectedDeal.createdate)}
-                  </div>
-                </div>
-              )}
-
-              {/* Description / Notes if any */}
-              {selectedDeal.description && (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Description / Notes</span>
-                  </div>
-                  <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto font-sans p-2.5 bg-white rounded-xl border border-slate-200/80 font-medium">
-                    {selectedDeal.description}
-                  </div>
-                </div>
-              )}
-
-              {/* Associated Contacts */}
-              {detailAssociatedContacts.length > 0 && (
-                <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-slate-50 border border-blue-200 space-y-2">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Associated Contact(s) ({detailAssociatedContacts.length})</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {detailAssociatedContacts.map(c => (
-                      <div key={c.id} className="p-2.5 rounded-xl bg-white border border-blue-100 flex items-center justify-between shadow-2xs">
-                        <div>
-                          <div className="font-bold text-xs text-slate-900">{c.name || 'Unnamed Contact'}</div>
-                          <div className="text-[10px] text-slate-500">{c.email || c.phone || 'No email'}</div>
-                        </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                          #{c.id}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Associated Company */}
-              {detailAssociatedCompany && (
-                <div className="p-3 rounded-2xl bg-gradient-to-r from-purple-50/70 via-pink-50/30 to-slate-50 border border-purple-200 space-y-1.5">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-purple-600" />
-                    <span>Associated Company</span>
-                  </div>
-                  <div className="flex items-center justify-between">
+                {/* Deal Handled By & HubSpot Owner */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-purple-500" />
+                      <span>Deal Handled By</span>
+                    </div>
                     <div>
-                      <div className="font-extrabold text-xs text-slate-900">{detailAssociatedCompany.name}</div>
-                      <div className="text-[11px] text-slate-500">{detailAssociatedCompany.domain || 'No domain'}</div>
+                      {getHandlerBadge(selectedDeal)}
                     </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
-                      ID: #{detailAssociatedCompany.id}
-                    </span>
+                    {selectedDeal.assigned_to && (
+                      <div className="text-[11px] font-semibold text-slate-600 truncate" title={selectedDeal.assigned_to}>
+                        {selectedDeal.assigned_to}
+                      </div>
+                    )}
+                    {selectedDeal.assigned_user_email && (
+                      <div className="text-[10px] text-slate-400 truncate">{selectedDeal.assigned_user_email}</div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-blue-500" />
+                      <span>HubSpot Deal Owner</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900">
+                      {getOwnerName(selectedDeal.hubspot_owner_id)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-medium">HubSpot CRM Owner</div>
                   </div>
                 </div>
-              )}
 
-            </div>
+                {/* Lead Source & Created By */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Lead Source</span>
+                    </div>
+                    <div>
+                      {getSourceBadge(selectedDeal.lead_source, selectedDeal.created_by)}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Created By / Ingestion</span>
+                    </div>
+                    <div>
+                      {getCreatorBadge(selectedDeal.created_by)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Deal Type & Priority */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-teal-500" />
+                      <span>Deal Type</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900 capitalize">
+                      {selectedDeal.dealtype ? selectedDeal.dealtype.replace(/([a-z])([A-Z])/g, '$1 $2') : '—'}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-rose-500" />
+                      <span>Priority</span>
+                    </div>
+                    <div className="font-extrabold text-slate-900 capitalize">
+                      {selectedDeal.hs_priority || 'Normal'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Created Date & Time */}
+                {selectedDeal.createdate && (
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Created Date & Time</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-700">
+                      {formatDateTime(selectedDeal.createdate)}
+                    </div>
+                  </div>
+                )}
+
+                {/* Description / Notes if any */}
+                {selectedDeal.description && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Description / Notes</span>
+                    </div>
+                    <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto font-sans p-2.5 bg-white rounded-xl border border-slate-200/80 font-medium">
+                      {selectedDeal.description}
+                    </div>
+                  </div>
+                )}
+
+                {/* Associated Contacts */}
+                {detailAssociatedContacts.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-slate-50 border border-blue-200 space-y-2">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Associated Contact(s) ({detailAssociatedContacts.length})</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {detailAssociatedContacts.map(c => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-white border border-blue-100 flex items-center justify-between shadow-2xs">
+                          <div>
+                            <div className="font-bold text-xs text-slate-900">{c.name || 'Unnamed Contact'}</div>
+                            <div className="text-[10px] text-slate-500">{c.email || c.phone || 'No email'}</div>
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                            #{c.id}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Associated Company */}
+                {detailAssociatedCompany && (
+                  <div className="p-3 rounded-2xl bg-gradient-to-r from-purple-50/70 via-pink-50/30 to-slate-50 border border-purple-200 space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-purple-600" />
+                      <span>Associated Company</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="font-extrabold text-xs text-slate-900">{detailAssociatedCompany.name}</div>
+                        <div className="text-[11px] text-slate-500">{detailAssociatedCompany.domain || 'No domain'}</div>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                        ID: #{detailAssociatedCompany.id}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+              </div>
             )}
 
             {/* Deal Activities Tab View */}
             {dealModalTab === 'activities' && (
               <div className="space-y-4 text-xs sm:text-sm">
-                
+
                 {/* Search & Filter Bar */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                   <div className="relative flex-1">
@@ -3556,11 +3546,10 @@ export default function DealsView({
                   <button
                     type="button"
                     onClick={() => setActivityTypeFilter('ALL')}
-                    className={`px-3 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                      activityTypeFilter === 'ALL'
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
+                    className={`px-3 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'ALL'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
                   >
                     All activities ({dealActivities.length})
                   </button>
@@ -3568,11 +3557,10 @@ export default function DealsView({
                   <button
                     type="button"
                     onClick={() => setActivityTypeFilter('task')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                      activityTypeFilter === 'task'
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'task'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
                   >
                     <ListTodo className="w-3 h-3" />
                     <span>Tasks ({activityCounts.task || 0})</span>
@@ -3581,11 +3569,10 @@ export default function DealsView({
                   <button
                     type="button"
                     onClick={() => setActivityTypeFilter('note')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                      activityTypeFilter === 'note'
-                        ? 'bg-amber-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'note'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
                   >
                     <MessageSquare className="w-3 h-3" />
                     <span>Notes ({activityCounts.note || 0})</span>
@@ -3594,11 +3581,10 @@ export default function DealsView({
                   <button
                     type="button"
                     onClick={() => setActivityTypeFilter('stage_change')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                      activityTypeFilter === 'stage_change'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'stage_change'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
                   >
                     <Activity className="w-3 h-3" />
                     <span>Stage Changes ({activityCounts.stage_change || 0})</span>
@@ -3653,7 +3639,7 @@ export default function DealsView({
                               >
                                 {/* Header: Expand toggle, Title, Actions, Timestamp */}
                                 <div className="flex items-start justify-between gap-2">
-                                  <div 
+                                  <div
                                     onClick={() => toggleActivityCollapse(act.id)}
                                     className="flex items-center gap-1.5 font-bold text-xs text-slate-800 cursor-pointer select-none hover:text-slate-950"
                                   >
@@ -3669,14 +3655,12 @@ export default function DealsView({
 
                                 {/* Checkbox / Strikethrough Task Subject */}
                                 <div className="flex items-center gap-2.5 pl-5">
-                                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                                    isCompleted ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-600/30' : 'border-2 border-slate-300 text-transparent'
-                                  }`}>
+                                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${isCompleted ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-600/30' : 'border-2 border-slate-300 text-transparent'
+                                    }`}>
                                     <Check className="w-3.5 h-3.5" />
                                   </div>
-                                  <span className={`text-xs ${
-                                    isCompleted ? 'line-through text-slate-500 font-semibold' : 'font-extrabold text-slate-900'
-                                  }`}>
+                                  <span className={`text-xs ${isCompleted ? 'line-through text-slate-500 font-semibold' : 'font-extrabold text-slate-900'
+                                    }`}>
                                     {act.title}
                                   </span>
                                 </div>
@@ -3793,7 +3777,7 @@ export default function DealsView({
                                 className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-2.5 hover:border-slate-300 transition-all"
                               >
                                 <div className="flex items-center justify-between text-xs">
-                                  <div 
+                                  <div
                                     onClick={() => toggleActivityCollapse(act.id)}
                                     className="flex items-center gap-1.5 font-extrabold text-slate-900 cursor-pointer select-none hover:text-amber-700"
                                   >

@@ -105,6 +105,7 @@ export default function CompaniesView({
   error = null,
   onRefreshCompanies,
   onCompanyCreated,
+  onCompanyDeleted,
   adminKey
 }) {
   const { getAuthHeaders, can } = useAuth();
@@ -376,12 +377,13 @@ export default function CompaniesView({
         throw new Error(data.error || data.message || 'Failed to delete company from HubSpot.');
       }
 
+      if (onCompanyDeleted) onCompanyDeleted(deletingCompany.id);
       setActionSuccess('Company deleted successfully!');
       setTimeout(() => {
         setDeletingCompany(null);
         setActionSuccess('');
         if (onRefreshCompanies) onRefreshCompanies();
-      }, 1200);
+      }, 400);
     } catch (err) {
       setActionError(err.message || 'Error deleting company.');
     } finally {

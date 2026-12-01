@@ -1,5 +1,5 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR } from '../lib/hubspot.js';
-import { getLeadSourcesMap, recordLeadSource } from '../lib/leadSourceTracker.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getLeadSourcesMap, recordLeadSource, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
@@ -522,8 +522,18 @@ export default async function handler(req, res) {
                 });
             }
 
-            const rawResults = queryData.results || [];
-            const filteredTotal = queryData.total !== undefined ? queryData.total : rawResults.length;
+            let rawResults = queryData.results || [];
+            let filteredTotal = queryData.total !== undefined ? queryData.total : rawResults.length;
+
+            if (page === 1 && sort === 'newest' && isUnfiltered) {
+                const missingRecentContacts = await fetchMissingRecentHubSpotObjects(
+                    token, 'contacts', 'contact', CONTACT_PROPERTIES, rawResults, sourcesMap
+                );
+                if (missingRecentContacts.length > 0) {
+                    rawResults = [...missingRecentContacts, ...rawResults].slice(0, limit);
+                    filteredTotal += missingRecentContacts.length;
+                }
+            }
 
             // Hydrate associations for visible page + compute channel stats (if requested) in parallel
             const [assocData, channelStats] = await Promise.all([
@@ -1739,6 +1749,7 @@ export default async function handler(req, res) {
                 details: null
             });
 
+            await removeLeadSource(contactId);
             invalidateContactsCache();
             return res.status(200).json({ success: true, message: 'Contact deleted successfully.' });
         } catch (err) {

@@ -1,5 +1,5 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR } from '../lib/hubspot.js';
-import { getLeadSourcesMap, recordLeadSource, assignDeal } from '../lib/leadSourceTracker.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getLeadSourcesMap, recordLeadSource, assignDeal, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest, listUsers } from '../lib/userAuth.js';
@@ -88,16 +88,18 @@ function isTeamMemberDealAccessible(user, deal) {
     );
 }
 
+const DEAL_PROPERTIES = [
+    'dealname', 'pipeline', 'dealstage', 'amount', 'closedate',
+    'hubspot_owner_id', 'dealtype', 'hs_priority', 'lead_source',
+    'description', 'createdate', HUBSPOT_HANDLER_PROPERTY
+];
+
 /**
  * Concurrently fetches all deals from HubSpot using Search API pagination.
  */
 async function fetchAllDealsFromHubSpot(token) {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const properties = [
-        'dealname', 'pipeline', 'dealstage', 'amount', 'closedate',
-        'hubspot_owner_id', 'dealtype', 'hs_priority', 'lead_source',
-        'description', 'createdate', HUBSPOT_HANDLER_PROPERTY
-    ];
+    const properties = DEAL_PROPERTIES;
 
     const initialRes = await fetch('https://api.hubapi.com/crm/v3/objects/deals/search', {
         method: 'POST',
@@ -201,6 +203,14 @@ export default async function handler(req, res) {
                 listUsers().catch(() => [])
             ]);
 
+            const baseResults = rawDealsData.results || [];
+            const missingRecentDeals = await fetchMissingRecentHubSpotObjects(
+                token, 'deals', 'deal', DEAL_PROPERTIES, baseResults, sourcesMap
+            );
+            const mergedDealResults = missingRecentDeals.length > 0
+                ? [...missingRecentDeals, ...baseResults]
+                : baseResults;
+
             const usersById = {};
             const usersByEmail = {};
             const usersByName = {};
@@ -210,7 +220,7 @@ export default async function handler(req, res) {
                 if (u.name) usersByName[u.name.toLowerCase().trim()] = u;
             }
 
-            const deals = (rawDealsData.results || []).map((d) => {
+            const deals = mergedDealResults.map((d) => {
                 const srcInfo = sourcesMap[String(d.id)];
                 const srcName = typeof srcInfo === 'object' ? srcInfo?.source : srcInfo;
                 const creatorUserId = typeof srcInfo === 'object' ? srcInfo?.created_by_user_id : null;
@@ -1096,6 +1106,7 @@ export default async function handler(req, res) {
                 details: null
             });
 
+            await removeLeadSource(dealId);
             invalidateDealsCache();
             return res.status(200).json({ success: true, message: 'Deal deleted successfully.' });
         } catch (err) {

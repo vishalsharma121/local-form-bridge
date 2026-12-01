@@ -1,5 +1,5 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR } from '../lib/hubspot.js';
-import { getLeadSourcesMap, recordLeadSource } from '../lib/leadSourceTracker.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getLeadSourcesMap, recordLeadSource, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
@@ -16,16 +16,18 @@ function invalidateCompaniesCache() {
     companiesCacheTime = 0;
 }
 
+const COMPANY_PROPERTIES = [
+    'name', 'domain', 'hubspot_owner_id', 'industry', 'type', 'city',
+    'state', 'zip', 'numberofemployees', 'annualrevenue', 'timezone',
+    'description', 'linkedin_company_page', 'lead_source', 'createdate'
+];
+
 /**
  * Concurrently fetches all companies from HubSpot using Search API pagination with automatic retry and rate-limit handling.
  */
 async function fetchAllCompaniesFromHubSpot(token) {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const properties = [
-        'name', 'domain', 'hubspot_owner_id', 'industry', 'type', 'city',
-        'state', 'zip', 'numberofemployees', 'annualrevenue', 'timezone',
-        'description', 'linkedin_company_page', 'lead_source', 'createdate'
-    ];
+    const properties = COMPANY_PROPERTIES;
 
     async function fetchPageWithRetry(offset, retries = 2) {
         for (let attempt = 0; attempt <= retries; attempt++) {
@@ -141,7 +143,15 @@ export default async function handler(req, res) {
 
             const sourcesMap = await getLeadSourcesMap();
 
-            const companies = (rawCompaniesData.results || []).map((c) => {
+            const baseResults = rawCompaniesData.results || [];
+            const missingRecentCompanies = await fetchMissingRecentHubSpotObjects(
+                token, 'companies', 'company', COMPANY_PROPERTIES, baseResults, sourcesMap
+            );
+            const mergedCompanyResults = missingRecentCompanies.length > 0
+                ? [...missingRecentCompanies, ...baseResults]
+                : baseResults;
+
+            const companies = mergedCompanyResults.map((c) => {
                 const srcInfo = sourcesMap[String(c.id)];
                 const srcName = typeof srcInfo === 'object' ? srcInfo?.source : srcInfo;
                 let creator = typeof srcInfo === 'object' ? srcInfo?.created_by : null;
@@ -907,6 +917,7 @@ export default async function handler(req, res) {
                 details: null
             });
 
+            await removeLeadSource(companyId);
             invalidateCompaniesCache();
             return res.status(200).json({ success: true, message: 'Company deleted successfully.' });
         } catch (err) {

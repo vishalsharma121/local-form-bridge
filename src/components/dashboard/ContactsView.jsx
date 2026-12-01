@@ -338,6 +338,7 @@ export default function ContactsView({
   onRefreshCompanies,
   onRefreshDeals,
   onContactCreated,
+  onContactDeleted,
   onCompanyCreated,
   onDealCreated,
   adminKey
@@ -778,6 +779,10 @@ export default function ContactsView({
 
       // Instant optimistic UI insertion on page 1 so contact appears immediately
       if (data.formattedContact) {
+        recentPageContactsRef.current.set(String(data.formattedContact.id), {
+          item: data.formattedContact,
+          expiresAt: Date.now() + 5 * 60 * 1000
+        });
         setServerContacts(prev => [
           data.formattedContact,
           ...prev.filter(c => String(c.id) !== String(data.formattedContact.id))
@@ -912,12 +917,17 @@ export default function ContactsView({
         throw new Error(data.error || data.message || 'Failed to delete contact from HubSpot');
       }
 
+      recentPageContactsRef.current.delete(String(deletingContact.id));
+      setServerContacts(prev => prev.filter(c => String(c.id) !== String(deletingContact.id)));
+      setServerFilteredTotal(prev => (prev > 0 ? prev - 1 : 0));
+      setServerCrmTotal(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+      if (onContactDeleted) onContactDeleted(deletingContact.id);
       setActionSuccess('Contact deleted successfully!');
       setTimeout(() => {
         setDeletingContact(null);
         setActionSuccess('');
         if (onRefreshContacts) onRefreshContacts();
-      }, 1200);
+      }, 400);
     } catch (err) {
       setActionError(err.message || 'Error deleting contact.');
     } finally {
@@ -984,6 +994,7 @@ export default function ContactsView({
   }, [dateRange, customStart, customEnd]);
 
   const prevRefreshTriggerRef = useRef(refreshTrigger);
+  const recentPageContactsRef = useRef(new Map());
 
   // Fetch active page directly from HubSpot via /api/contacts server-side pagination
   useEffect(() => {
@@ -1025,9 +1036,37 @@ export default function ContactsView({
         const data = await res.json();
         if (!isMounted) return;
 
-        setServerContacts(data.contacts || []);
-        setServerFilteredTotal(data.filteredTotal !== undefined ? data.filteredTotal : (data.contacts || []).length);
-        if (data.total !== undefined) setServerCrmTotal(data.total);
+        let mergedContacts = data.contacts || [];
+        let extraInserted = 0;
+
+        // Preserve newly created contacts on page 1 newest/unfiltered if HubSpot Search hasn't indexed them yet
+        if (
+          currentPage === 1 &&
+          sortBy === 'newest' &&
+          !debouncedSearch.trim() &&
+          selectedLifecycleFilter === 'ALL' &&
+          (selectedSourceFilter === 'ALL' || selectedSourceFilter === 'Bridge Portal') &&
+          selectedRecordSources.length === 0
+        ) {
+          const nowMs = Date.now();
+          const fetchedIds = new Set(mergedContacts.map(c => String(c.id)));
+          const extras = [];
+          for (const [cid, entry] of recentPageContactsRef.current.entries()) {
+            if (fetchedIds.has(cid) || nowMs >= entry.expiresAt) {
+              recentPageContactsRef.current.delete(cid);
+            } else {
+              extras.push(entry.item);
+            }
+          }
+          if (extras.length > 0) {
+            extraInserted = extras.length;
+            mergedContacts = [...extras, ...mergedContacts].slice(0, pageSize);
+          }
+        }
+
+        setServerContacts(mergedContacts);
+        setServerFilteredTotal((data.filteredTotal !== undefined ? data.filteredTotal : mergedContacts.length) + extraInserted);
+        if (data.total !== undefined) setServerCrmTotal(data.total + extraInserted);
         setServerTotalPages(data.totalPages || Math.max(1, Math.ceil((data.filteredTotal || 0) / pageSize)));
         setSelectedIds([]);
       } catch (err) {

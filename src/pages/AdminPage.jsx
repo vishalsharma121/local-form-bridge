@@ -91,6 +91,29 @@ function AdminDashboardContent() {
   const [contactStats, setContactStats] = useState(null);
   const [contactsRefreshKey, setContactsRefreshKey] = useState(0);
 
+  // Track recently created records (5-min TTL) so HubSpot Search indexing delays never hide them
+  const recentContactsRef = useRef(new Map());
+  const recentCompaniesRef = useRef(new Map());
+  const recentDealsRef = useRef(new Map());
+  const RECENT_TTL_MS = 5 * 60 * 1000;
+
+  const mergeWithRecentRecords = (fetchedList, recentRef) => {
+    const now = Date.now();
+    const fetchedIds = new Set((fetchedList || []).map(item => String(item.id)));
+    const extraItems = [];
+
+    for (const [id, entry] of recentRef.current.entries()) {
+      if (fetchedIds.has(id) || now >= entry.expiresAt) {
+        // Now present in HubSpot Search response or expired
+        recentRef.current.delete(id);
+      } else {
+        extraItems.push(entry.item);
+      }
+    }
+
+    return extraItems.length > 0 ? [...extraItems, ...(fetchedList || [])] : (fetchedList || []);
+  };
+
   // LOAD DATA FROM HUBSPOT & ERROR LOG APIs
   const loadContacts = useCallback(async (silent = false) => {
     if (!can('view', 'contacts')) {
@@ -115,8 +138,12 @@ function AdminDashboardContent() {
       }
       if (!res.ok) throw new Error('Failed to load contacts data');
       const data = await res.json();
-      setContacts(data.contacts || []);
-      if (data.total !== undefined) setTotalContactsCount(data.total);
+      const mergedContacts = mergeWithRecentRecords(data.contacts || [], recentContactsRef);
+      setContacts(mergedContacts);
+      if (data.total !== undefined) {
+        const extraCount = mergedContacts.length - (data.contacts || []).length;
+        setTotalContactsCount(data.total + Math.max(0, extraCount));
+      }
       if (data.channelStats) setContactStats(data.channelStats);
       setContactsRefreshKey(k => k + 1);
       setLastSyncedAt(new Date().toLocaleTimeString());
@@ -147,8 +174,12 @@ function AdminDashboardContent() {
       }
       if (res.ok) {
         const data = await res.json();
-        setCompanies(data.companies || []);
-        if (data.total !== undefined) setTotalCompaniesCount(data.total);
+        const mergedCompanies = mergeWithRecentRecords(data.companies || [], recentCompaniesRef);
+        setCompanies(mergedCompanies);
+        if (data.total !== undefined) {
+          const extraCount = mergedCompanies.length - (data.companies || []).length;
+          setTotalCompaniesCount(data.total + Math.max(0, extraCount));
+        }
         return data;
       }
     } catch (err) {
@@ -177,9 +208,11 @@ function AdminDashboardContent() {
       }
       if (res.ok) {
         const data = await res.json();
-        setDeals(data.deals || []);
+        const mergedDeals = mergeWithRecentRecords(data.deals || [], recentDealsRef);
+        setDeals(mergedDeals);
         if (data.total !== undefined) {
-          setTotalDealsCount(isSuperAdmin ? data.total : (data.deals || []).length);
+          const extraCount = mergedDeals.length - (data.deals || []).length;
+          setTotalDealsCount(isSuperAdmin ? (data.total + Math.max(0, extraCount)) : mergedDeals.length);
         }
         if (data.pipelines) setPipelines(data.pipelines);
         return data;
@@ -198,18 +231,25 @@ function AdminDashboardContent() {
 
   // Instant optimistic UI insert + deferred HubSpot search index reconciliation
   const handleOptimisticContactCreated = useCallback((newContact) => {
-    if (newContact) {
+    if (newContact && newContact.id) {
+      recentContactsRef.current.set(String(newContact.id), {
+        item: newContact,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
       setContacts(prev => prependUniqueRecord(prev, newContact));
       setTotalContactsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
     }
-    // Reconcile after HubSpot Search index catches up (~3.5s) without blocking UI
     setTimeout(() => {
       loadContacts(false);
     }, 3500);
   }, [loadContacts]);
 
   const handleOptimisticCompanyCreated = useCallback((newCompany) => {
-    if (newCompany) {
+    if (newCompany && newCompany.id) {
+      recentCompaniesRef.current.set(String(newCompany.id), {
+        item: newCompany,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
       setCompanies(prev => prependUniqueRecord(prev, newCompany));
       setTotalCompaniesCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
     }
@@ -219,7 +259,11 @@ function AdminDashboardContent() {
   }, [loadCompanies]);
 
   const handleOptimisticDealCreated = useCallback((newDeal) => {
-    if (newDeal) {
+    if (newDeal && newDeal.id) {
+      recentDealsRef.current.set(String(newDeal.id), {
+        item: newDeal,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
       setDeals(prev => prependUniqueRecord(prev, newDeal));
       setTotalDealsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
     }
@@ -227,6 +271,27 @@ function AdminDashboardContent() {
       loadDeals(true);
     }, 3500);
   }, [loadDeals]);
+
+  const handleOptimisticContactDeleted = useCallback((contactId) => {
+    if (!contactId) return;
+    recentContactsRef.current.delete(String(contactId));
+    setContacts(prev => prev.filter(c => String(c.id) !== String(contactId)));
+    setTotalContactsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
+
+  const handleOptimisticCompanyDeleted = useCallback((companyId) => {
+    if (!companyId) return;
+    recentCompaniesRef.current.delete(String(companyId));
+    setCompanies(prev => prev.filter(c => String(c.id) !== String(companyId)));
+    setTotalCompaniesCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
+
+  const handleOptimisticDealDeleted = useCallback((dealId) => {
+    if (!dealId) return;
+    recentDealsRef.current.delete(String(dealId));
+    setDeals(prev => prev.filter(d => String(d.id) !== String(dealId)));
+    setTotalDealsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
 
   const loadErrorLogs = useCallback(async () => {
     if (!can('view', 'logs')) {
@@ -548,6 +613,7 @@ function AdminDashboardContent() {
                 onRefreshCompanies={() => loadCompanies(true)}
                 onRefreshDeals={() => loadDeals(true)}
                 onContactCreated={handleOptimisticContactCreated}
+                onContactDeleted={handleOptimisticContactDeleted}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onDealCreated={handleOptimisticDealCreated}
               />
@@ -568,6 +634,7 @@ function AdminDashboardContent() {
                 error={error}
                 onRefreshCompanies={() => loadCompanies(true)}
                 onCompanyCreated={handleOptimisticCompanyCreated}
+                onCompanyDeleted={handleOptimisticCompanyDeleted}
               />
             ) : (
               <AccessRestrictedView
@@ -592,6 +659,7 @@ function AdminDashboardContent() {
                 onRefreshContacts={() => loadContacts(false)}
                 onRefreshCompanies={() => loadCompanies(true)}
                 onDealCreated={handleOptimisticDealCreated}
+                onDealDeleted={handleOptimisticDealDeleted}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onContactCreated={handleOptimisticContactCreated}
               />
