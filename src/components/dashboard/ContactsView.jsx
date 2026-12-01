@@ -33,6 +33,24 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { formatDate, formatTime } from '../../utils/dateFilterUtils';
+import { useTableColumns } from '../../hooks/useTableColumns';
+import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
+
+const CONTACT_TABLE_COLUMNS = [
+  { id: 'contact', label: 'Contact Name', defaultVisible: true, pinned: true, description: 'Full name and job title' },
+  { id: 'email', label: 'Email Address', defaultVisible: true, description: 'Primary email with one-click copy' },
+  { id: 'owner_stage', label: 'Owner & Stage', defaultVisible: true, description: 'Lifecycle stage, lead status, and owner' },
+  { id: 'phone', label: 'Phone Number', defaultVisible: true, description: 'Contact phone number' },
+  { id: 'record_source', label: 'Record Source', defaultVisible: true, description: 'HubSpot object source channel' },
+  { id: 'channel', label: 'Channel', defaultVisible: true, description: 'Origin platform badge' },
+  { id: 'created_by', label: 'Created By', defaultVisible: true, description: 'Team member or system creator' },
+  { id: 'jobtitle', label: 'Job Title', defaultVisible: false, description: 'Contact role or title' },
+  { id: 'lifecyclestage', label: 'Lifecycle Stage', defaultVisible: false, description: 'Standalone HubSpot lifecycle stage' },
+  { id: 'hs_lead_status', label: 'Lead Status', defaultVisible: false, description: 'Standalone HubSpot lead status' },
+  { id: 'hubspot_owner_id', label: 'Contact Owner', defaultVisible: false, description: 'Assigned HubSpot owner' },
+  { id: 'createdate', label: 'Created Date', defaultVisible: false, description: 'Contact creation date & time' }
+];
 
 export const RECORD_SOURCE_OPTIONS = [
   { value: 'INTEGRATION', label: 'Integration' },
@@ -347,6 +365,15 @@ export default function ContactsView({
   const canCreate = can('create', 'contacts');
   const canEdit = can('edit', 'contacts');
   const canDelete = can('delete', 'contacts');
+  const {
+    visibleColumnIds,
+    visibleColumns,
+    isSettingsOpen,
+    setIsSettingsOpen,
+    saveColumns,
+    resetColumns,
+    isSaving: isSavingColumns
+  } = useTableColumns('contacts', CONTACT_TABLE_COLUMNS);
 
   const sanitizePhoneInput = (val) => {
     if (!val) return '';
@@ -1381,8 +1408,13 @@ export default function ContactsView({
           </div>
         </div>
 
-        {/* Right Actions: Export & Create Contact Button */}
+        {/* Right Actions: Table Settings, Export & Create Contact Button */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <TableSettingsButton
+            onClick={() => setIsSettingsOpen(true)}
+            visibleCount={visibleColumns.length}
+            totalCount={CONTACT_TABLE_COLUMNS.length}
+          />
           {onExportCSV && (
             <button
               onClick={() => onExportCSV(filteredContacts)}
@@ -1505,23 +1537,147 @@ export default function ContactsView({
                         )}
                       </button>
                     </th>
-                    <th className="px-4 py-3 font-extrabold">Contact Name</th>
-                    <th className="px-4 py-3 font-extrabold">Email Address</th>
-                    <th className="px-4 py-3 font-extrabold">Owner & Stage</th>
-                    <th className="px-4 py-3 font-extrabold">Phone Number</th>
-                    <th className="px-4 py-3 font-extrabold">Record Source</th>
-                    <th className="px-4 py-3 font-extrabold">Channel</th>
-                    <th className="px-4 py-3 font-extrabold">Created By</th>
-                    <th className="px-4 py-3 font-extrabold text-right">Actions</th>
+                    {visibleColumns.map((col) => (
+                      <th key={col.id} className="px-4 py-3 font-extrabold whitespace-nowrap">
+                        {col.label}
+                      </th>
+                    ))}
+                    <th className="px-4 py-3 font-extrabold text-right whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.08)]">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {paginatedContacts.map((c) => {
                     const isSelected = selectedIds.includes(c.id);
+                    const renderContactCell = (colId) => {
+                      switch (colId) {
+                        case 'contact':
+                          return (
+                            <td
+                              key={colId}
+                              onClick={() => setSelectedContact(c)}
+                              className="px-4 py-3 font-bold text-slate-900 cursor-pointer hover:text-[#EE3124] transition-colors"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-slate-100 to-slate-200 text-slate-800 font-extrabold text-[11px] flex items-center justify-center shrink-0 border border-slate-300/80 shadow-2xs">
+                                  {(c.name || 'C')[0].toUpperCase()}
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="truncate max-w-[160px] font-extrabold block text-slate-900 text-xs sm:text-sm">{c.name || '—'}</span>
+                                  {c.jobtitle && (
+                                    <span className="text-[10px] text-slate-400 font-medium block truncate max-w-[150px]">
+                                      {c.jobtitle}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        case 'email':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {c.email ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate max-w-[180px] font-medium text-slate-600">
+                                    {c.email}
+                                  </span>
+                                  <button
+                                    onClick={() => handleCopyEmail(c.email, c.id)}
+                                    className="text-slate-400 hover:text-[#EE3124] p-1 cursor-pointer"
+                                    title="Copy Email"
+                                  >
+                                    {copiedId === c.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          );
+                        case 'owner_stage':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  {getLifecycleBadge(c.lifecyclestage)}
+                                  {c.hs_lead_status && getLeadStatusBadge(c.hs_lead_status)}
+                                </div>
+                                <div className="text-[10px] text-slate-500 font-medium flex items-center gap-1">
+                                  <UserCheck className="w-3 h-3 text-slate-400" />
+                                  <span>{getOwnerName(c.hubspot_owner_id)}</span>
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        case 'phone':
+                          return (
+                            <td key={colId} className="px-4 py-3 font-medium text-slate-600 whitespace-nowrap">
+                              {c.phone && !/[a-wy-z]/i.test(c.phone) ? c.phone : '—'}
+                            </td>
+                          );
+                        case 'record_source':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {getRecordSourceBadge(c.record_source, c.record_source_label, c.record_source_detail)}
+                            </td>
+                          );
+                        case 'channel':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {getSourceBadge(c.lead_source, c.created_by)}
+                            </td>
+                          );
+                        case 'created_by':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {getCreatorBadge(c.created_by)}
+                            </td>
+                          );
+                        case 'jobtitle':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              <span className="truncate max-w-[160px] block">{c.jobtitle || '—'}</span>
+                            </td>
+                          );
+                        case 'lifecyclestage':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {getLifecycleBadge(c.lifecyclestage)}
+                            </td>
+                          );
+                        case 'hs_lead_status':
+                          return (
+                            <td key={colId} className="px-4 py-3 whitespace-nowrap">
+                              {c.hs_lead_status ? getLeadStatusBadge(c.hs_lead_status) : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'hubspot_owner_id':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {getOwnerName(c.hubspot_owner_id)}
+                            </td>
+                          );
+                        case 'createdate':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-slate-500 text-xs font-medium whitespace-nowrap">
+                              {c.createdate ? (
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold text-slate-700">{formatDate(c.createdate)}</div>
+                                  <div className="text-[10px] text-slate-400">{formatTime(c.createdate)}</div>
+                                </div>
+                              ) : '—'}
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    };
+
                     return (
                       <tr
                         key={c.id}
-                        className={`hover:bg-slate-50/80 transition-colors ${
+                        className={`group hover:bg-slate-50/80 transition-colors ${
                           isSelected ? 'bg-orange-50/40' : ''
                         }`}
                       >
@@ -1535,74 +1691,9 @@ export default function ContactsView({
                           </button>
                         </td>
 
-                        <td
-                          onClick={() => setSelectedContact(c)}
-                          className="px-4 py-3 font-bold text-slate-900 cursor-pointer hover:text-[#EE3124] transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-slate-100 to-slate-200 text-slate-800 font-extrabold text-[11px] flex items-center justify-center shrink-0 border border-slate-300/80 shadow-2xs">
-                              {(c.name || 'C')[0].toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <span className="truncate max-w-[160px] font-extrabold block text-slate-900 text-xs sm:text-sm">{c.name || '—'}</span>
-                              {c.jobtitle && (
-                                <span className="text-[10px] text-slate-400 font-medium block truncate max-w-[150px]">
-                                  {c.jobtitle}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
+                        {visibleColumns.map(col => renderContactCell(col.id))}
 
-                        <td className="px-4 py-3">
-                          {c.email ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate max-w-[180px] font-medium text-slate-600">
-                                {c.email}
-                              </span>
-                              <button
-                                onClick={() => handleCopyEmail(c.email, c.id)}
-                                className="text-slate-400 hover:text-[#EE3124] p-1 cursor-pointer"
-                                title="Copy Email"
-                              >
-                                {copiedId === c.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                              </button>
-                            </div>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3">
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              {getLifecycleBadge(c.lifecyclestage)}
-                              {c.hs_lead_status && getLeadStatusBadge(c.hs_lead_status)}
-                            </div>
-                            <div className="text-[10px] text-slate-500 font-medium flex items-center gap-1">
-                              <UserCheck className="w-3 h-3 text-slate-400" />
-                              <span>{getOwnerName(c.hubspot_owner_id)}</span>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3 font-medium text-slate-600">
-                          {c.phone && !/[a-wy-z]/i.test(c.phone) ? c.phone : '—'}
-                        </td>
-
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          {getRecordSourceBadge(c.record_source, c.record_source_label, c.record_source_detail)}
-                        </td>
-
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          {getSourceBadge(c.lead_source, c.created_by)}
-                        </td>
-
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          {getCreatorBadge(c.created_by)}
-                        </td>
-
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3 text-right whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 z-10 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.08)]">
                           <div className="flex items-center justify-end">
                             <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-slate-100/80 border border-slate-200/80 shadow-2xs hover:bg-slate-100 hover:border-slate-300 transition-all duration-200">
                               <button
@@ -3250,6 +3341,17 @@ export default function ContactsView({
     </div>,
     document.body
   )}
+
+      <TableSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        title="Table Settings — Contacts Directory"
+        columnDefs={CONTACT_TABLE_COLUMNS}
+        selectedIds={visibleColumnIds}
+        onSave={saveColumns}
+        onReset={resetColumns}
+        isSaving={isSavingColumns}
+      />
     </div>
   );
 }

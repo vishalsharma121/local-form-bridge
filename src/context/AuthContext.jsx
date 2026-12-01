@@ -17,6 +17,20 @@ export function AuthProvider({ children }) {
     setAuthError(message || '');
   }, []);
 
+  const mergeVerifiedUser = useCallback((prev, incoming) => {
+    if (
+      prev &&
+      prev.name === incoming.name &&
+      prev.role === incoming.role &&
+      prev.email === incoming.email &&
+      JSON.stringify(prev.permissions) === JSON.stringify(incoming.permissions) &&
+      JSON.stringify(prev.table_preferences) === JSON.stringify(incoming.table_preferences)
+    ) {
+      return prev;
+    }
+    return incoming;
+  }, []);
+
   // Verify token on mount if token exists
   useEffect(() => {
     let isMounted = true;
@@ -47,18 +61,7 @@ export function AuthProvider({ children }) {
           if (!isMounted) return;
 
           if (data && data.user) {
-            setUser(prev => {
-              if (
-                prev &&
-                prev.name === data.user.name &&
-                prev.role === data.user.role &&
-                prev.email === data.user.email &&
-                JSON.stringify(prev.permissions) === JSON.stringify(data.user.permissions)
-              ) {
-                return prev;
-              }
-              return data.user;
-            });
+            setUser(prev => mergeVerifiedUser(prev, data.user));
             if (data.token && data.token !== token) {
               localStorage.setItem('app_auth_token', data.token);
               setToken(data.token);
@@ -101,18 +104,7 @@ export function AuthProvider({ children }) {
         })
         .then(data => {
           if (data && data.user) {
-            setUser(prev => {
-              if (
-                prev &&
-                prev.name === data.user.name &&
-                prev.role === data.user.role &&
-                prev.email === data.user.email &&
-                JSON.stringify(prev.permissions) === JSON.stringify(data.user.permissions)
-              ) {
-                return prev;
-              }
-              return data.user;
-            });
+            setUser(prev => mergeVerifiedUser(prev, data.user));
             if (data.token && data.token !== token) {
               localStorage.setItem('app_auth_token', data.token);
               setToken(data.token);
@@ -149,18 +141,7 @@ export function AuthProvider({ children }) {
           const data = await res.json();
           if (isCancelled) return;
           if (data && data.user) {
-            setUser(prev => {
-              if (
-                prev &&
-                prev.name === data.user.name &&
-                prev.role === data.user.role &&
-                prev.email === data.user.email &&
-                JSON.stringify(prev.permissions) === JSON.stringify(data.user.permissions)
-              ) {
-                return prev;
-              }
-              return data.user;
-            });
+            setUser(prev => mergeVerifiedUser(prev, data.user));
             if (data.token && data.token !== token) {
               localStorage.setItem('app_auth_token', data.token);
               setToken(data.token);
@@ -238,6 +219,38 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const saveTablePreference = useCallback(async (tableKey, columns) => {
+    setUser(prev => prev ? {
+      ...prev,
+      table_preferences: {
+        ...(prev.table_preferences || {}),
+        [tableKey]: columns
+      }
+    } : prev);
+
+    if (!token) return true;
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ tableKey, columns })
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.table_preferences) {
+          setUser(prev => prev ? { ...prev, table_preferences: data.table_preferences } : prev);
+        }
+        return true;
+      }
+    } catch {
+      // Local state and localStorage still preserve selection
+    }
+    return false;
+  }, [token]);
+
   const can = (action, module) => {
     return checkCan(user, action, module);
   };
@@ -253,6 +266,7 @@ export function AuthProvider({ children }) {
         logout,
         updateToken,
         updateUser,
+        saveTablePreference,
         can,
         getAuthHeaders,
         isSuperAdmin: user?.role === 'super_admin',

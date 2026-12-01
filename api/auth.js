@@ -1,4 +1,4 @@
-import { getUserByEmail, verifyPassword, generateToken, verifyToken } from '../lib/userAuth.js';
+import { getUserByEmail, verifyPassword, generateToken, verifyToken, authenticateRequest, updateUserTablePreferences } from '../lib/userAuth.js';
 
 export default async function handler(req, res) {
     if (req.method === 'POST') {
@@ -34,6 +34,7 @@ export default async function handler(req, res) {
                     email: user.email,
                     role: user.role,
                     permissions: user.permissions || null,
+                    table_preferences: user.table_preferences || null,
                 },
             });
         } catch (err) {
@@ -86,12 +87,33 @@ export default async function handler(req, res) {
                     email: dbUser.email,
                     role: dbUser.role,
                     permissions: dbUser.permissions || null,
+                    table_preferences: dbUser.table_preferences || null,
                 },
                 token: freshToken
             });
         } catch (err) {
             console.error('🔥 [API/Auth] Token verify error:', err);
             return res.status(500).json({ error: 'Token verification failed.' });
+        }
+    }
+
+    if (req.method === 'PATCH') {
+        try {
+            const auth = await authenticateRequest(req);
+            if (!auth.authenticated || !auth.user?.userId) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            const { tableKey, columns } = req.body || {};
+            if (!['contacts', 'companies', 'deals'].includes(tableKey) || !Array.isArray(columns)) {
+                return res.status(400).json({ error: 'Invalid tableKey or columns list.' });
+            }
+
+            const updatedPrefs = await updateUserTablePreferences(auth.user.userId, tableKey, columns);
+            return res.status(200).json({ success: true, table_preferences: updatedPrefs });
+        } catch (err) {
+            console.error('🔥 [API/Auth] Table preferences update error:', err);
+            return res.status(500).json({ error: 'Failed to save table preferences.' });
         }
     }
 

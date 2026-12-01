@@ -42,6 +42,22 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatShortDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
+import { useTableColumns } from '../../hooks/useTableColumns';
+import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
+
+const COMPANY_TABLE_COLUMNS = [
+  { id: 'company', label: 'Company Name', defaultVisible: true, pinned: true, description: 'Organization name and industry subtitle' },
+  { id: 'domain', label: 'Domain Name', defaultVisible: true, description: 'Website domain with external link & copy' },
+  { id: 'source', label: 'Source', defaultVisible: true, description: 'Origin platform badge' },
+  { id: 'created_by', label: 'Created By', defaultVisible: true, description: 'Team member or system creator' },
+  { id: 'createdate', label: 'Created Date', defaultVisible: true, description: 'Company creation date & time' },
+  { id: 'hubspot_owner_id', label: 'Company Owner', defaultVisible: false, description: 'Assigned HubSpot CRM owner' },
+  { id: 'industry', label: 'Industry', defaultVisible: false, description: 'Company industry vertical' },
+  { id: 'type', label: 'Company Type', defaultVisible: false, description: 'Prospect, Partner, Reseller, Vendor' },
+  { id: 'location', label: 'City / State', defaultVisible: false, description: 'Geographic city, state, or timezone' },
+  { id: 'numberofemployees', label: 'Employees', defaultVisible: false, description: 'Headcount range or employee count' },
+  { id: 'annualrevenue', label: 'Annual Revenue', defaultVisible: false, description: 'Reported annual revenue' }
+];
 
 function LinkedInIcon({ className = 'w-4 h-4' }) {
   return (
@@ -112,6 +128,15 @@ export default function CompaniesView({
   const canCreate = can('create', 'companies');
   const canEdit = can('edit', 'companies');
   const canDelete = can('delete', 'companies');
+  const {
+    visibleColumnIds,
+    visibleColumns,
+    isSettingsOpen,
+    setIsSettingsOpen,
+    saveColumns,
+    resetColumns,
+    isSaving: isSavingColumns
+  } = useTableColumns('companies', COMPANY_TABLE_COLUMNS);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
@@ -841,15 +866,22 @@ export default function CompaniesView({
           </div>
         </div>
 
-        {canCreate && (
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create HubSpot Company</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <TableSettingsButton
+            onClick={() => setIsSettingsOpen(true)}
+            visibleCount={visibleColumns.length}
+            totalCount={COMPANY_TABLE_COLUMNS.length}
+          />
+          {canCreate && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create HubSpot Company</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Active Filters Bar */}
@@ -978,80 +1010,150 @@ export default function CompaniesView({
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50 z-10 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 border-b border-slate-200/80">
                   <tr>
-                    <th className="px-4 py-3 font-extrabold">Company Name</th>
-                    <th className="px-4 py-3 font-extrabold">Domain Name</th>
-                    <th className="px-4 py-3 font-extrabold">Source</th>
-                    <th className="px-4 py-3 font-extrabold">Created By</th>
-                    <th className="px-4 py-3 font-extrabold">Created Date</th>
-                    <th className="px-4 py-3 font-extrabold text-right">Actions</th>
+                    {visibleColumns.map((col) => (
+                      <th key={col.id} className="px-4 py-3 font-extrabold whitespace-nowrap">
+                        {col.label}
+                      </th>
+                    ))}
+                    <th className="px-4 py-3 font-extrabold text-right whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.08)]">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {paginatedCompanies.map((c) => (
+                  {paginatedCompanies.map((c) => {
+                    const renderCompanyCell = (colId) => {
+                      switch (colId) {
+                        case 'company':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 font-bold text-slate-900">
+                              <div className="flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-50 to-amber-50 text-[#EE3124] flex items-center justify-center shrink-0 border border-orange-100/80 shadow-2xs group-hover:scale-105 transition-transform">
+                                  <Building2 className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <button
+                                    onClick={() => { setSelectedCompany(c); setCompanyModalTab('about'); }}
+                                    className="truncate max-w-[220px] font-extrabold text-left block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer"
+                                    title="Click to view company details & activities"
+                                  >
+                                    {c.name || '—'}
+                                  </button>
+                                  <span className="text-[11px] text-slate-400 font-medium block truncate max-w-[200px]">
+                                    {c.industry ? c.industry.replace(/_/g, ' ') : (c.city && c.state ? `${c.city}, ${c.state}` : (c.city || 'HubSpot Organization'))}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        case 'domain':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 font-medium text-slate-600 whitespace-nowrap">
+                              {c.domain && c.domain !== '—' ? (
+                                <div className="flex items-center gap-1.5">
+                                  <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <a
+                                    href={c.domain.startsWith('http') ? c.domain : `https://${c.domain}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[#EE3124] hover:underline font-mono text-xs font-bold truncate max-w-[170px]"
+                                  >
+                                    {c.domain}
+                                  </a>
+                                  <button
+                                    onClick={() => handleCopyDomain(c.domain, c.id)}
+                                    className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                    title="Copy domain"
+                                  >
+                                    {copiedId === c.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 font-mono text-xs">—</span>
+                              )}
+                            </td>
+                          );
+                        case 'source':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 whitespace-nowrap">
+                              {getSourceBadge(c.lead_source, c.created_by)}
+                            </td>
+                          );
+                        case 'created_by':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 whitespace-nowrap">
+                              {getCreatorBadge(c.created_by)}
+                            </td>
+                          );
+                        case 'createdate':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-slate-500 text-xs font-medium whitespace-nowrap">
+                              {c.createdate ? (
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold text-slate-700">{formatDate(c.createdate)}</div>
+                                  <div className="text-[10px] text-slate-400">{formatTime(c.createdate)}</div>
+                                </div>
+                              ) : '—'}
+                            </td>
+                          );
+                        case 'hubspot_owner_id': {
+                          const ownerObj = owners.find(o => String(o.id) === String(c.hubspot_owner_id));
+                          const ownerLabel = ownerObj
+                            ? (ownerObj.name || `${ownerObj.firstName || ''} ${ownerObj.lastName || ''}`.trim() || ownerObj.email)
+                            : (c.hubspot_owner_id ? `Owner #${c.hubspot_owner_id}` : 'No owner');
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              <span className={!ownerObj && !c.hubspot_owner_id ? 'text-slate-400 font-medium' : ''}>
+                                {ownerLabel}
+                              </span>
+                            </td>
+                          );
+                        }
+                        case 'industry':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {c.industry ? c.industry.replace(/_/g, ' ') : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'type': {
+                          const typeOpt = companyTypes.find(t => t.value === c.type);
+                          const typeLabel = typeOpt?.label || c.type || '';
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {typeLabel || <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        }
+                        case 'location': {
+                          const loc = [c.city, c.state].filter(Boolean).join(', ') || c.timezone || '';
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {loc || <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        }
+                        case 'numberofemployees':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap font-mono">
+                              {c.numberofemployees ? Number(c.numberofemployees).toLocaleString() : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'annualrevenue':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-extrabold text-emerald-600 whitespace-nowrap font-mono">
+                              {c.annualrevenue ? `$${Number(c.annualrevenue).toLocaleString()}` : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    };
+
+                    return (
                     <tr key={c.id} className="hover:bg-slate-50/80 transition-colors group">
-                      <td className="px-4 py-3.5 font-bold text-slate-900">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-50 to-amber-50 text-[#EE3124] flex items-center justify-center shrink-0 border border-orange-100/80 shadow-2xs group-hover:scale-105 transition-transform">
-                            <Building2 className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <button
-                              onClick={() => { setSelectedCompany(c); setCompanyModalTab('about'); }}
-                              className="truncate max-w-[220px] font-extrabold text-left block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer"
-                              title="Click to view company details & activities"
-                            >
-                              {c.name || '—'}
-                            </button>
-                            <span className="text-[11px] text-slate-400 font-medium block truncate max-w-[200px]">
-                              {c.industry ? c.industry.replace(/_/g, ' ') : (c.city && c.state ? `${c.city}, ${c.state}` : (c.city || 'HubSpot Organization'))}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
+                      {visibleColumns.map(col => renderCompanyCell(col.id))}
 
-                      <td className="px-4 py-3.5 font-medium text-slate-600">
-                        {c.domain && c.domain !== '—' ? (
-                          <div className="flex items-center gap-1.5">
-                            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <a
-                              href={c.domain.startsWith('http') ? c.domain : `https://${c.domain}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-[#EE3124] hover:underline font-mono text-xs font-bold truncate max-w-[170px]"
-                            >
-                              {c.domain}
-                            </a>
-                            <button
-                              onClick={() => handleCopyDomain(c.domain, c.id)}
-                              className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                              title="Copy domain"
-                            >
-                              {copiedId === c.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 font-mono text-xs">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        {getSourceBadge(c.lead_source, c.created_by)}
-                      </td>
-
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        {getCreatorBadge(c.created_by)}
-                      </td>
-
-                      <td className="px-4 py-3.5 text-slate-500 text-xs font-medium whitespace-nowrap">
-                        {c.createdate ? (
-                          <div className="space-y-0.5">
-                            <div className="font-semibold text-slate-700">{formatDate(c.createdate)}</div>
-                            <div className="text-[10px] text-slate-400">{formatTime(c.createdate)}</div>
-                          </div>
-                        ) : '—'}
-                      </td>
-
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 z-10 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.08)]">
                         <div className="flex items-center justify-end">
                           <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-slate-100/80 border border-slate-200/80 shadow-2xs hover:bg-slate-100 hover:border-slate-300 transition-all duration-200">
                             <button
@@ -1106,7 +1208,8 @@ export default function CompaniesView({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2732,6 +2835,17 @@ export default function CompaniesView({
         </div>,
         document.body
       )}
+
+      <TableSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        title="Table Settings — Companies Directory"
+        columnDefs={COMPANY_TABLE_COLUMNS}
+        selectedIds={visibleColumnIds}
+        onSave={saveColumns}
+        onReset={resetColumns}
+        isSaving={isSavingColumns}
+      />
     </div>
   );
 }
