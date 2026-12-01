@@ -4,7 +4,7 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwnerIdByEmail, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
 import { getCompanyActivities } from '../lib/companyActivities.js';
 
 let companiesCache = null;
@@ -270,7 +270,7 @@ export default async function handler(req, res) {
                 properties.domain = targetDomain;
             }
 
-            const chosenOwnerId = hubspot_owner_id || (await getHubSpotOwnerIdByEmail(auth.user?.email));
+            const chosenOwnerId = await resolveValidHubSpotOwnerId(hubspot_owner_id, auth.user?.email);
             if (chosenOwnerId) {
                 properties.hubspot_owner_id = String(chosenOwnerId);
                 console.log(`👤 [API] Setting HubSpot Owner ID ${chosenOwnerId}`);
@@ -373,7 +373,7 @@ export default async function handler(req, res) {
                     try {
                         const cloned = res.clone();
                         const errData = await cloned.json();
-                        if (errData.message?.includes('PROPERTY_DOESNT_EXIST') || errData.errors?.some(e => e.code === 'PROPERTY_DOESNT_EXIST')) {
+                        if (errData.message?.includes('PROPERTY_DOESNT_EXIST') || errData.message?.includes('INVALID_OWNER_ID') || errData.errors?.some(e => e.code === 'PROPERTY_DOESNT_EXIST' || e.error === 'INVALID_OWNER_ID')) {
                             console.warn('⚠️ [HubSpot Safety Net] Property safety trigger. Stripping custom property and retrying...');
                             if (opts.body) {
                                 const parsed = JSON.parse(opts.body);
@@ -605,9 +605,17 @@ export default async function handler(req, res) {
             }
 
             if (hubspot_owner_id !== undefined) {
-                properties.hubspot_owner_id = hubspot_owner_id ? String(hubspot_owner_id) : '';
+                const ownerStr = hubspot_owner_id ? String(hubspot_owner_id).trim() : '';
+                if (ownerStr) {
+                    const validCompOwner = await resolveValidHubSpotOwnerId(ownerStr, auth.user?.email);
+                    if (validCompOwner) {
+                        properties.hubspot_owner_id = validCompOwner;
+                    }
+                } else {
+                    properties.hubspot_owner_id = '';
+                }
                 const oldOwner = oldRecord.hubspot_owner_id || '';
-                if (properties.hubspot_owner_id !== oldOwner) {
+                if (properties.hubspot_owner_id !== undefined && properties.hubspot_owner_id !== oldOwner) {
                     changes.hubspot_owner_id = { old: oldOwner || '—', new: properties.hubspot_owner_id || '—' };
                     diffParts.push(`Owner ("${oldOwner || '—'}" → "${properties.hubspot_owner_id || '—'}")`);
                 }

@@ -4,7 +4,7 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwnerIdByEmail, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
 
 function sanitizeAndValidatePhone(rawPhone) {
     if (rawPhone === undefined || rawPhone === null) return { valid: true, phone: undefined };
@@ -638,8 +638,6 @@ export default async function handler(req, res) {
 
             const effectiveLeadSource = req.body?.leadSource || (auth.authenticated ? 'Admin Dashboard' : (req.headers['x-admin-key'] ? 'Admin Dashboard' : 'Website Form'));
 
-            const defaultOwnerId = await getHubSpotOwnerIdByEmail(auth.user?.email);
-
             const phoneVal = sanitizeAndValidatePhone(phone);
             if (!phoneVal.valid) {
                 return res.status(400).json({ error: phoneVal.error });
@@ -673,11 +671,10 @@ export default async function handler(req, res) {
                 properties.hs_lead_status = String(hs_lead_status).trim();
             }
 
-            const chosenOwnerId = hubspot_owner_id || reqOwnerId;
-            if (chosenOwnerId) {
-                properties.hubspot_owner_id = String(chosenOwnerId);
-            } else if (defaultOwnerId) {
-                properties.hubspot_owner_id = defaultOwnerId;
+            const requestedOwnerId = hubspot_owner_id || reqOwnerId;
+            const validOwnerId = await resolveValidHubSpotOwnerId(requestedOwnerId, auth.user?.email);
+            if (validOwnerId) {
+                properties.hubspot_owner_id = String(validOwnerId);
             }
 
             const safeFetch = async (url, opts) => {
@@ -692,12 +689,16 @@ export default async function handler(req, res) {
 
                         if (errData.errors && Array.isArray(errData.errors)) {
                             for (const e of errData.errors) {
-                                if (e.code === 'PROPERTY_DOESNT_EXIST') {
+                                if (e.code === 'PROPERTY_DOESNT_EXIST' || e.error === 'INVALID_OWNER_ID') {
                                     if (e.name) missingProps.add(e.name);
                                     const match = e.message?.match(/Property "([^"]+)" does not exist/);
                                     if (match && match[1]) missingProps.add(match[1]);
                                 }
                             }
+                        }
+
+                        if (errData.message?.includes('INVALID_OWNER_ID') || errData.message?.includes('was not a valid owner ID')) {
+                            missingProps.add('hubspot_owner_id');
                         }
 
                         const mainMatch = errData.message?.match(/Property "([^"]+)" does not exist/);
@@ -1414,7 +1415,10 @@ export default async function handler(req, res) {
             
             const chosenOwner = hubspot_owner_id || patchOwnerId;
             if (chosenOwner) {
-                properties.hubspot_owner_id = String(chosenOwner);
+                const validPatchOwner = await resolveValidHubSpotOwnerId(chosenOwner, auth.user?.email);
+                if (validPatchOwner) {
+                    properties.hubspot_owner_id = String(validPatchOwner);
+                }
             }
 
             if (subject !== undefined) properties.subject = subject;
@@ -1531,10 +1535,14 @@ export default async function handler(req, res) {
 
                             if (errData.errors && Array.isArray(errData.errors)) {
                                 errData.errors.forEach(e => {
-                                    if (e.code === 'PROPERTY_DOESNT_EXIST' && e.name) {
+                                    if ((e.code === 'PROPERTY_DOESNT_EXIST' || e.error === 'INVALID_OWNER_ID') && e.name) {
                                         missingProperties.push(e.name);
                                     }
                                 });
+                            }
+
+                            if (errStr.includes('INVALID_OWNER_ID') || errStr.includes('was not a valid owner ID')) {
+                                missingProperties.push('hubspot_owner_id');
                             }
 
                             const propMatches = errStr.match(/Property \\?"?([a-zA-Z0-9_]+)\\?"? does not exist/gi) || [];

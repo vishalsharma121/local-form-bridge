@@ -37,7 +37,9 @@ import {
   RefreshCw,
   Sparkles,
   User,
-  MessageSquare
+  MessageSquare,
+  ArrowUpDown,
+  RotateCcw
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { resolveStageName } from '../../utils/stageResolver';
@@ -73,7 +75,9 @@ export default function DealsView({
   const [pipelineFilter, setPipelineFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('ALL');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
+  const [leadSourceFilter, setLeadSourceFilter] = useState('ALL');
   const [handlerFilter, setHandlerFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('newest');
   const [selectedDealIds, setSelectedDealIds] = useState([]);
   const [assignDropdownOpenDealId, setAssignDropdownOpenDealId] = useState(null);
   const [isAssigning, setIsAssigning] = useState(false);
@@ -1145,9 +1149,88 @@ export default function DealsView({
     }));
   };
 
-  // Filtered deals
+  // Authentic filter stats dynamically computed from live deals
+  const dealFilterStats = useMemo(() => {
+    const stats = {
+      sources: { ALL: deals.length, 'Bridge Portal': 0, 'HubSpot Direct': 0 },
+      pipelines: {},
+      stages: {},
+      leadSources: {}
+    };
+
+    for (const d of deals) {
+      const src = getNormalizedSource(d.lead_source, d.created_by);
+      stats.sources[src] = (stats.sources[src] || 0) + 1;
+
+      if (d.pipeline) {
+        stats.pipelines[d.pipeline] = (stats.pipelines[d.pipeline] || 0) + 1;
+      }
+
+      if (d.dealstage) {
+        stats.stages[d.dealstage] = (stats.stages[d.dealstage] || 0) + 1;
+      }
+
+      if (d.hubspot_lead_source) {
+        const parts = String(d.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean);
+        for (const p of parts) {
+          stats.leadSources[p] = (stats.leadSources[p] || 0) + 1;
+        }
+      }
+    }
+
+    return stats;
+  }, [deals]);
+
+  const availableSourcesList = useMemo(() => {
+    const defaultSources = ['Bridge Portal', 'HubSpot Direct'];
+    const set = new Set(defaultSources);
+    for (const k of Object.keys(dealFilterStats.sources)) {
+      if (k !== 'ALL' && dealFilterStats.sources[k] > 0) {
+        set.add(k);
+      }
+    }
+    return Array.from(set).map(s => ({
+      value: s,
+      label: s,
+      count: dealFilterStats.sources[s] || 0
+    }));
+  }, [dealFilterStats.sources]);
+
+  const availableLeadSourcesList = useMemo(() => {
+    const counts = dealFilterStats.leadSources;
+    const keys = new Set([
+      ...dealLeadSources.map(s => s.value).filter(Boolean),
+      ...Object.keys(counts)
+    ]);
+    return Array.from(keys)
+      .filter(k => (counts[k] || 0) > 0)
+      .map(k => ({ value: k, label: k, count: counts[k] || 0 }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [dealFilterStats.leadSources, dealLeadSources]);
+
+  const isFiltered =
+    searchQuery.trim() !== '' ||
+    pipelineFilter !== 'ALL' ||
+    stageFilter !== 'ALL' ||
+    selectedSourceFilter !== 'ALL' ||
+    leadSourceFilter !== 'ALL' ||
+    handlerFilter !== 'ALL' ||
+    sortBy !== 'newest';
+
+  const handleClearAllFilters = () => {
+    setSearchQuery('');
+    setPipelineFilter('ALL');
+    setStageFilter('ALL');
+    setSelectedSourceFilter('ALL');
+    setLeadSourceFilter('ALL');
+    setHandlerFilter('ALL');
+    setSortBy('newest');
+    setCurrentPage(1);
+  };
+
+  // Filtered and sorted deals
   const filteredDeals = useMemo(() => {
-    return deals.filter((d) => {
+    let list = deals.filter((d) => {
       const q = searchQuery.toLowerCase().trim();
       const pipeLabel = getPipelineLabel(d.pipeline).toLowerCase();
       const matchesQuery =
@@ -1156,6 +1239,8 @@ export default function DealsView({
         (d.pipeline && d.pipeline.toLowerCase().includes(q)) ||
         pipeLabel.includes(q) ||
         (d.dealstage && d.dealstage.toLowerCase().includes(q)) ||
+        (resolveStageName(d.dealstage, activePipelines) || '').toLowerCase().includes(q) ||
+        (d.hubspot_lead_source && d.hubspot_lead_source.toLowerCase().includes(q)) ||
         (d.assigned_to && d.assigned_to.toLowerCase().includes(q));
 
       const matchesPipeline =
@@ -1165,6 +1250,12 @@ export default function DealsView({
 
       const matchesStage = stageFilter === 'ALL' || d.dealstage === stageFilter;
       const matchesSource = selectedSourceFilter === 'ALL' || getNormalizedSource(d.lead_source, d.created_by) === selectedSourceFilter;
+      const matchesLeadSource =
+        leadSourceFilter === 'ALL' ||
+        String(d.hubspot_lead_source || '')
+          .split(';')
+          .map(v => v.trim().toLowerCase())
+          .includes(leadSourceFilter.toLowerCase());
 
       const matchesHandler =
         handlerFilter === 'ALL'
@@ -1177,9 +1268,20 @@ export default function DealsView({
             (d.assigned_user_id && String(d.assigned_user_id) === String(handlerFilter)) ||
             (d.assigned_to && d.assigned_to.toLowerCase().includes(String(handlerFilter).toLowerCase()));
 
-      return matchesQuery && matchesPipeline && matchesStage && matchesSource && matchesHandler;
+      return matchesQuery && matchesPipeline && matchesStage && matchesSource && matchesLeadSource && matchesHandler;
     });
-  }, [deals, searchQuery, pipelineFilter, stageFilter, selectedSourceFilter, handlerFilter, activePipelines]);
+
+    list = [...list].sort((a, b) => {
+      if (sortBy === 'newest') return new Date(b.createdate || 0) - new Date(a.createdate || 0);
+      if (sortBy === 'oldest') return new Date(a.createdate || 0) - new Date(b.createdate || 0);
+      if (sortBy === 'amount_desc') return Number(b.amount || 0) - Number(a.amount || 0);
+      if (sortBy === 'amount_asc') return Number(a.amount || 0) - Number(b.amount || 0);
+      if (sortBy === 'name_asc') return (a.dealname || '').localeCompare(b.dealname || '');
+      return 0;
+    });
+
+    return list;
+  }, [deals, searchQuery, pipelineFilter, stageFilter, selectedSourceFilter, leadSourceFilter, handlerFilter, sortBy, activePipelines]);
 
   const totalPages = Math.ceil(filteredDeals.length / pageSize) || 1;
   const paginatedDeals = useMemo(() => {
@@ -1341,7 +1443,7 @@ export default function DealsView({
               <option value="ALL">All Pipelines ({deals.length})</option>
               {activePipelines.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}
+                  {p.label} {dealFilterStats.pipelines[p.id] ? `(${dealFilterStats.pipelines[p.id]})` : ''}
                 </option>
               ))}
             </select>
@@ -1373,7 +1475,7 @@ export default function DealsView({
 
           {/* Stage Filter */}
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
+            <Layers className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={stageFilter}
               onChange={(e) => {
@@ -1388,15 +1490,15 @@ export default function DealsView({
                 : activePipelines.find(p => p.id === pipelineFilter)?.stages || []
               ).map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.label}
+                  {s.label} {dealFilterStats.stages[s.id] ? `(${dealFilterStats.stages[s.id]})` : ''}
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Source Filter */}
+          {/* Source Filter (Authentic Sync Sources with Live Counts) */}
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
+            <Tag className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={selectedSourceFilter}
               onChange={(e) => {
@@ -1405,11 +1507,53 @@ export default function DealsView({
               }}
               className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer"
             >
-              <option value="ALL">All Sources</option>
-              <option value="Bridge Portal">Bridge Portal</option>
-              <option value="Website Form">Website Form</option>
-              <option value="HubSpot Webhook">HubSpot Webhook</option>
-              <option value="HubSpot Direct">HubSpot Direct</option>
+              <option value="ALL">All Sources ({deals.length})</option>
+              {availableSourcesList.map(s => (
+                <option key={s.value} value={s.value}>
+                  {s.label} ({s.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Lead Source Filter (HubSpot Channel: Upwork, Wix, Contra, etc.) */}
+          {availableLeadSourcesList.length > 0 && (
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
+              <Globe className="w-3.5 h-3.5 text-slate-400" />
+              <select
+                value={leadSourceFilter}
+                onChange={(e) => {
+                  setLeadSourceFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Channels</option>
+                {availableLeadSourcesList.map(ls => (
+                  <option key={ls.value} value={ls.value}>
+                    {ls.label} ({ls.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Sort By Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer"
+            >
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="amount_desc">Highest Amount</option>
+              <option value="amount_asc">Lowest Amount</option>
+              <option value="name_asc">Name (A-Z)</option>
             </select>
           </div>
 
@@ -1424,6 +1568,81 @@ export default function DealsView({
           )}
         </div>
       </div>
+
+      {/* Active Filters Bar */}
+      {isFiltered && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs shrink-0 animate-fade-in">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-extrabold text-slate-700 mr-1">
+              Showing <span className="text-[#EE3124] font-black">{filteredDeals.length.toLocaleString()}</span> of {deals.length.toLocaleString()} deals:
+            </span>
+            {searchQuery && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-800 font-bold text-[11px] shadow-2xs">
+                <span>&quot;{searchQuery}&quot;</span>
+                <button type="button" onClick={() => setSearchQuery('')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {pipelineFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 font-bold text-[11px] shadow-2xs">
+                <span>Pipeline: {getPipelineLabel(pipelineFilter)}</span>
+                <button type="button" onClick={() => { setPipelineFilter('ALL'); setStageFilter('ALL'); }} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {stageFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-[11px] shadow-2xs">
+                <span>Stage: {resolveStageName(stageFilter, activePipelines)}</span>
+                <button type="button" onClick={() => setStageFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {selectedSourceFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[11px] shadow-2xs">
+                <span>Source: {selectedSourceFilter}</span>
+                <button type="button" onClick={() => setSelectedSourceFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {leadSourceFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px] shadow-2xs">
+                <span>Channel: {leadSourceFilter}</span>
+                <button type="button" onClick={() => setLeadSourceFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {handlerFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-800 font-bold text-[11px] shadow-2xs">
+                <span>Handler: {handlerFilter === 'UNASSIGNED' ? 'Needs Handler' : handlerFilter === 'ASSIGNED' ? 'Assigned' : (teamMembers.find(m => String(m.id) === String(handlerFilter))?.name || handlerFilter)}</span>
+                <button type="button" onClick={() => setHandlerFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {sortBy !== 'newest' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-800 font-bold text-[11px] shadow-2xs">
+                <span>Sorted: {sortBy}</span>
+                <button type="button" onClick={() => setSortBy('newest')} className="hover:text-rose-600 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleClearAllFilters}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 font-bold text-[11px] transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset Filters</span>
+          </button>
+        </div>
+      )}
 
       {/* Deal Assignment Sync Feedback Banner */}
       {assignStatusMsg && (

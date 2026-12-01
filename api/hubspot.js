@@ -173,8 +173,8 @@ async function handleOwners(req, res) {
 
     if (owners.length === 0) {
       owners = [
-        { id: '16420175', name: 'Hub Dev', email: 'info@starkedge.com' },
-        { id: '40802263', name: 'Dev Stark', email: 'dev@starkedge.com' }
+        { id: '665213', name: 'Hub Dev', email: 'info@starkedge.com' },
+        { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
       ];
     }
 
@@ -186,8 +186,8 @@ async function handleOwners(req, res) {
     console.error('❌ [API] /api/hubspot?type=owners error:', err);
     return res.status(500).json({ 
       owners: [
-        { id: '16420175', name: 'Hub Dev', email: 'info@starkedge.com' },
-        { id: '40802263', name: 'Dev Stark', email: 'dev@starkedge.com' }
+        { id: '665213', name: 'Hub Dev', email: 'info@starkedge.com' },
+        { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
       ]
     });
   }

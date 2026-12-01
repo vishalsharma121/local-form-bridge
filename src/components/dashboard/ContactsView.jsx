@@ -351,8 +351,8 @@ export default function ContactsView({
 
   // Real HubSpot Owners fetched from HubSpot CRM
   const [owners, setOwners] = useState([
-    { id: '16420175', name: 'Hub Dev', email: 'info@starkedge.com' },
-    { id: '40802263', name: 'Dev Stark', email: 'dev@starkedge.com' }
+    { id: '665213', name: 'Hub Dev', email: 'info@starkedge.com' },
+    { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
   ]);
 
   // Dynamic Lifecycle Stages and Lead Statuses fetched directly from HubSpot Contact Property definitions
@@ -372,6 +372,15 @@ export default function ContactsView({
           const data = await ownersRes.value.json();
           if (data.owners && data.owners.length > 0) {
             setOwners(data.owners);
+            const preferredOwner =
+              data.owners.find(o => o.email?.toLowerCase() === 'info@starkedge.com' || o.name?.toLowerCase() === 'hub dev') ||
+              data.owners[0];
+            if (preferredOwner) {
+              setNewContactData(prev => {
+                const isCurrentValid = data.owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                return isCurrentValid ? prev : { ...prev, hubspot_owner_id: String(preferredOwner.id) };
+              });
+            }
           }
         }
 
@@ -441,12 +450,17 @@ export default function ContactsView({
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  const defaultValidOwnerId = useMemo(() => {
+    const preferred = owners.find(o => o.email?.toLowerCase() === 'info@starkedge.com' || o.name?.toLowerCase() === 'hub dev') || owners[0];
+    return preferred ? String(preferred.id) : '665213';
+  }, [owners]);
+
   // Initial Create Form - Pure HubSpot Fields + Associations
   const initialContactState = {
     email: '',
     firstname: '',
     lastname: '',
-    hubspot_owner_id: '16420175', // default Hub Dev
+    hubspot_owner_id: defaultValidOwnerId,
     jobtitle: '',
     phone: '',
     lifecyclestage: 'lead',
@@ -1318,6 +1332,10 @@ export default function ContactsView({
               onClick={() => {
                 setCreateErrorMsg('');
                 setCreateSuccessMsg('');
+                setNewContactData(prev => {
+                  const isCurrentValid = owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                  return isCurrentValid ? prev : { ...prev, hubspot_owner_id: defaultValidOwnerId };
+                });
                 setShowCreateContactModal(true);
               }}
               className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#F7941D] to-[#EE3124] hover:from-[#e58312] hover:to-[#d82417] text-white text-xs font-bold transition-all shadow-md shadow-orange-600/20 flex items-center gap-2 shrink-0 cursor-pointer active:scale-95"
