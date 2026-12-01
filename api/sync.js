@@ -68,7 +68,10 @@ async function handleSyncActivity(req, res) {
         if (auth.user?.role !== 'super_admin') {
             return res.status(403).json({ error: 'Permission denied. Only Admins can clear sync activity history.' });
         }
-        await clearSyncActivities();
+        const cleared = await clearSyncActivities();
+        if (!cleared) {
+            return res.status(500).json({ error: 'Failed to clear sync activity history in database.' });
+        }
         return res.status(200).json({ success: true, message: 'Sync activity history cleared' });
     }
 

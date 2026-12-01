@@ -295,17 +295,16 @@ function AdminDashboardContent() {
   }, [getAuthHeaders, logout, can]);
 
   const clearActivityLogsAPI = useCallback(async () => {
-    try {
-      const res = await fetch('/api/sync-activity', {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) {
-        setActivities([]);
-      }
-    } catch (err) {
-      console.error('Failed to clear activity logs:', err);
+    const res = await fetch('/api/sync-activity', {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to clear activity history.');
     }
+    setActivities([]);
+    return true;
   }, [getAuthHeaders]);
 
   const prependUniqueRecord = (list, item) => {

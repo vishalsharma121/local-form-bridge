@@ -248,6 +248,8 @@ export default function ActivityFeedView({
   const [memberFilter, setMemberFilter] = useState('all');
   const [selectedActivity, setSelectedActivity] = useState(null);
   const [isClearing, setIsClearing] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [clearError, setClearError] = useState('');
 
   // List of unique team members found in activities (for Super Admin filter)
   const teamMembersList = useMemo(() => {
@@ -303,13 +305,19 @@ export default function ActivityFeedView({
     return filteredActivities.slice(start, start + pageSize);
   }, [filteredActivities, currentPage, pageSize]);
 
-  const handleClear = async () => {
-    if (!window.confirm('Are you sure you want to clear all sync activity history logs?')) return;
+  const handleConfirmClear = async () => {
     setIsClearing(true);
+    setClearError('');
     try {
       if (onClearActivities) await onClearActivities();
+      setSearchQuery('');
+      setStatusFilter('all');
+      setTypeFilter('all');
+      setMemberFilter('all');
+      setSelectedActivity(null);
+      setShowClearConfirm(false);
     } catch (err) {
-      alert(err.message || 'Failed to clear activity history.');
+      setClearError(err.message || 'Failed to clear activity history.');
     } finally {
       setIsClearing(false);
     }
@@ -451,12 +459,15 @@ export default function ActivityFeedView({
 
           {isSuperAdmin && activities.length > 0 && (
             <button
-              onClick={handleClear}
+              onClick={() => {
+                setClearError('');
+                setShowClearConfirm(true);
+              }}
               disabled={isClearing}
               className="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shadow-2xs"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear History</span>
+              <span>{isClearing ? 'Clearing...' : 'Clear History'}</span>
             </button>
           )}
         </div>
@@ -893,6 +904,52 @@ export default function ActivityFeedView({
                 className="px-4 py-2.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 transition-colors"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Clear Activity History Confirmation Modal */}
+      {showClearConfirm && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-5 animate-modal-pop">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="flex-1">
+                <h3 className="font-extrabold text-base text-slate-900">Clear Activity History?</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  This clears all existing activity stream events across the feed. Past HubSpot sync events will not be re-imported — only new updates after now will be logged.
+                </p>
+              </div>
+            </div>
+
+            {clearError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {clearError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isClearing}
+                onClick={() => setShowClearConfirm(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isClearing}
+                onClick={handleConfirmClear}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md shadow-rose-600/20 transition-all cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isClearing ? 'Clearing...' : 'Yes, Clear History'}</span>
               </button>
             </div>
           </div>
