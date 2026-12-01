@@ -233,15 +233,15 @@ export default function DealsView({
     return deals.filter(d => !d.assigned_user_id && !d.assigned_to).length;
   }, [deals]);
 
-  // Render Deal Handled By badge (supports single & multiple team members)
+  // Render Deal Handled By badge (supports single & multiple team members, prioritizing logged-in user as "You")
   const getHandlerBadge = (d) => {
-    const handlers = (d.assigned_handlers && d.assigned_handlers.length > 0)
+    const rawHandlers = (d.assigned_handlers && d.assigned_handlers.length > 0)
       ? d.assigned_handlers
       : (d.assigned_to 
           ? d.assigned_to.split(',').map(name => ({ id: d.assigned_user_id, name: name.trim() })).filter(h => h.name)
           : []);
 
-    if (handlers.length === 0) {
+    if (rawHandlers.length === 0) {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold">
           <UserPlus className="w-3 h-3 text-amber-600" />
@@ -250,51 +250,68 @@ export default function DealsView({
       );
     }
 
+    const userEmailLower = (user?.email || '').toLowerCase().trim();
+    const userNameLower = (user?.name || '').toLowerCase().trim();
+    const isSelfHandler = (h) => Boolean(
+      (currentUserId && h.id && Number(h.id) === currentUserId) ||
+      (userEmailLower && h.email && h.email.toLowerCase().trim() === userEmailLower) ||
+      (userNameLower && h.name && h.name.toLowerCase().trim() === userNameLower)
+    );
+
+    const getInitials = (name) => (name || 'User')
+      .split(' ')
+      .map(n => n[0])
+      .join('')
+      .substring(0, 2)
+      .toUpperCase();
+
+    // Put the logged-in user first when they are one of the deal handlers
+    const handlers = [...rawHandlers].sort((a, b) => {
+      const aSelf = isSelfHandler(a);
+      const bSelf = isSelfHandler(b);
+      if (aSelf && !bSelf) return -1;
+      if (!aSelf && bSelf) return 1;
+      return 0;
+    });
+
     if (handlers.length === 1) {
       const h = handlers[0];
-      const initials = (h.name || 'User')
-        .split(' ')
-        .map(n => n[0])
-        .join('')
-        .substring(0, 2)
-        .toUpperCase();
-
+      const self = isSelfHandler(h);
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200/80 shadow-2xs font-extrabold text-xs">
+        <span
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200/80 shadow-2xs font-extrabold text-xs"
+          title={self ? `${h.name} (You)` : h.name}
+        >
           <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-purple-600 to-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
-            {initials}
+            {getInitials(h.name)}
           </span>
-          <span className="truncate max-w-[120px]">{h.name}</span>
+          <span className="truncate max-w-[120px]">{self ? 'You' : h.name}</span>
         </span>
       );
     }
+
+    const firstIsSelf = isSelfHandler(handlers[0]);
+    const primaryLabel = firstIsSelf ? 'You' : handlers[0].name.split(' ')[0];
+    const tooltipText = handlers.map(h => (isSelfHandler(h) ? `${h.name} (You)` : h.name)).join(', ');
 
     // Multiple handlers badge with stacked avatar bubbles
     return (
       <span 
         className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200/80 shadow-2xs font-extrabold text-xs"
-        title={handlers.map(h => h.name).join(', ')}
+        title={tooltipText}
       >
         <div className="flex -space-x-1.5 overflow-hidden shrink-0">
-          {handlers.slice(0, 3).map((h, idx) => {
-            const initials = (h.name || 'U')
-              .split(' ')
-              .map(n => n[0])
-              .join('')
-              .substring(0, 2)
-              .toUpperCase();
-            return (
-              <span
-                key={h.id || idx}
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full ring-1.5 ring-white bg-gradient-to-tr from-purple-600 to-indigo-600 text-white text-[9px] font-black shrink-0"
-              >
-                {initials}
-              </span>
-            );
-          })}
+          {handlers.slice(0, 3).map((h, idx) => (
+            <span
+              key={h.id || idx}
+              className="inline-flex items-center justify-center w-5 h-5 rounded-full ring-1.5 ring-white bg-gradient-to-tr from-purple-600 to-indigo-600 text-white text-[9px] font-black shrink-0"
+            >
+              {getInitials(h.name)}
+            </span>
+          ))}
         </div>
         <span className="truncate max-w-[130px]">
-          {handlers[0].name.split(' ')[0]} +{handlers.length - 1}
+          {primaryLabel} +{handlers.length - 1}
         </span>
       </span>
     );
@@ -3347,8 +3364,13 @@ export default function DealsView({
                   <div>
                     {getHandlerBadge(selectedDeal)}
                   </div>
+                  {selectedDeal.assigned_to && (
+                    <div className="text-[11px] font-semibold text-slate-600 truncate" title={selectedDeal.assigned_to}>
+                      {selectedDeal.assigned_to}
+                    </div>
+                  )}
                   {selectedDeal.assigned_user_email && (
-                    <div className="text-[11px] text-slate-500 truncate">{selectedDeal.assigned_user_email}</div>
+                    <div className="text-[10px] text-slate-400 truncate">{selectedDeal.assigned_user_email}</div>
                   )}
                 </div>
 
