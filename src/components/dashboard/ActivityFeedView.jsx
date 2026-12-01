@@ -32,7 +32,20 @@ import {
 import { getSourceBadge, getCreatorBadge } from './ContactsView';
 import { useAuth } from '../../context/AuthContext';
 import { renderFormattedActivityMessage } from '../../utils/stageResolver';
-import { formatDateTime } from '../../utils/dateFilterUtils';
+import { formatDate, formatDateTime } from '../../utils/dateFilterUtils';
+
+function formatIsoDateUtc(val) {
+  if (!val || typeof val !== 'string') return val;
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$/.test(val.trim())) return val;
+  const d = new Date(val.trim());
+  if (isNaN(d.getTime())) return val;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+}
 
 function ActivityPropertiesCard({ activity }) {
   if (!activity) return null;
@@ -51,12 +64,17 @@ function ActivityPropertiesCard({ activity }) {
     }
   }
 
-  // Filter out internal, redundant, or already-displayed fields
+  // Filter out internal, actor-only, redundant, or already-displayed fields
   const ignoredKeys = new Set([
     'createdBy',
+    'syncOrigin',
     'lead_source',
     'source',
     'cleanEmail',
+    'userId',
+    'userEmail',
+    'userName',
+    'changes',
     '_id',
     'password',
     'rawErrorMsg',
@@ -71,9 +89,22 @@ function ActivityPropertiesCard({ activity }) {
     combined.email = combined.cleanEmail;
   }
 
+  const actorEmailLower = (activity.userEmail || '').toLowerCase().trim();
+  const actorNameLower = (activity.userName || '').toLowerCase().trim();
+
   const entries = Object.entries(combined).filter(([k, v]) => {
     if (ignoredKeys.has(k)) return false;
     if (v === null || v === undefined || v === '') return false;
+    // Never show the actor's personal email/name under Associated Record Details for Deals/Companies
+    if (activity.type !== 'contact') {
+      const valLower = String(v).toLowerCase().trim();
+      if ((k === 'email' || k === 'cleanEmail') && actorEmailLower && valLower === actorEmailLower) {
+        return false;
+      }
+      if (k === 'name' && actorNameLower && valLower === actorNameLower) {
+        return false;
+      }
+    }
     return true;
   });
 
@@ -97,6 +128,7 @@ function ActivityPropertiesCard({ activity }) {
       closeDate: 'Projected Close Date',
       closedate: 'Projected Close Date',
       hubspotId: 'HubSpot Record ID',
+      dealId: 'HubSpot Deal ID',
       hubspotDealId: 'HubSpot Deal ID',
       hubspotContactId: 'HubSpot Contact ID',
       hubspotCompanyId: 'HubSpot Company ID',
@@ -127,6 +159,9 @@ function ActivityPropertiesCard({ activity }) {
       if (!isNaN(num)) {
         return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(num);
       }
+    }
+    if (k.toLowerCase().includes('date') && typeof v === 'string') {
+      return formatIsoDateUtc(v) || formatDate(v, String(v));
     }
     if (typeof v === 'object') {
       return Object.entries(v)
@@ -182,11 +217,19 @@ function parseMessageDiffs(message) {
   const matches = [];
   let match;
   while ((match = regex.exec(message)) !== null) {
-    matches.push({
-      field: match[1].trim(),
-      oldVal: match[2],
-      newVal: match[3]
-    });
+    const field = match[1].trim();
+    const rawOld = match[2];
+    const rawNew = match[3];
+    const isDateField = field.toLowerCase().includes('date');
+    const oldVal = isDateField ? formatIsoDateUtc(rawOld) : rawOld;
+    const newVal = isDateField ? formatIsoDateUtc(rawNew) : rawNew;
+
+    // Skip formatting-only date no-ops (e.g. 2026-12-31T00:00:00Z -> 2026-12-31T00:00:00.000Z)
+    if (isDateField && oldVal === newVal) {
+      continue;
+    }
+
+    matches.push({ field, oldVal, newVal });
   }
   return matches;
 }
@@ -576,9 +619,9 @@ export default function ActivityFeedView({
                         <div className="max-w-[320px] sm:max-w-[420px] truncate text-xs font-semibold">
                           {renderFormattedActivityMessage(act.message)}
                         </div>
-                        {act.entityInfo?.email && (
+                        {(act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.email) && (
                           <span className="text-[11px] font-mono text-slate-500 block truncate">
-                            Target: {act.entityInfo.email}
+                            Target: {act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.email}
                           </span>
                         )}
                       </td>
@@ -692,7 +735,8 @@ export default function ActivityFeedView({
                 const isWebhook = msg.includes('[hubspot webhook]');
                 const isPublicForm = nameLower.includes('public') || msg.includes('website form');
 
-                let sourceName = selectedActivity.entityInfo?.lead_source || selectedActivity.entityInfo?.source;
+                let sourceName = selectedActivity.entityInfo?.syncOrigin || selectedActivity.entityInfo?.source || selectedActivity.entityInfo?.lead_source;
+                if (sourceName === 'Admin Dashboard') sourceName = 'Bridge Portal';
                 if (!sourceName) {
                   if (isWebhook) sourceName = 'HubSpot Webhook';
                   else if (isHubSpot) sourceName = 'HubSpot Direct';
@@ -747,7 +791,7 @@ export default function ActivityFeedView({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Lead Source:</span>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Sync Origin:</span>
                       {getSourceBadge(sourceName, creatorName)}
                     </div>
                   </div>

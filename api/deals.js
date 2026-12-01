@@ -4,7 +4,7 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest, listUsers } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwners, getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
 import {
     HUBSPOT_HANDLER_PROPERTY,
     getHandlerOptionValue,
@@ -671,7 +671,13 @@ export default async function handler(req, res) {
                     status: 'success',
                     type: 'deal',
                     operation: 'create',
-                    entityInfo: { dealName: dealname, amount: finalAmount, id: dealId },
+                    entityInfo: {
+                        dealId,
+                        dealname: dealname.trim(),
+                        amount: finalAmount,
+                        pipeline: resolvePipelineName(finalPipeline),
+                        dealstage: resolveStageName(finalStage) || finalStage
+                    },
                     user: auth.user,
                     statusCode: dealRes.status,
                     message: `Deal created by ${userName}: ${dealname} ($${finalAmount})`,
@@ -782,7 +788,7 @@ export default async function handler(req, res) {
             let oldRecord = {};
             try {
                 const getOldRes = await fetch(
-                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=dealname,pipeline,dealstage,amount,closedate,hubspot_owner_id,dealtype,hs_priority,description,${HUBSPOT_HANDLER_PROPERTY}`,
+                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=dealname,pipeline,dealstage,amount,closedate,hubspot_owner_id,dealtype,hs_priority,lead_source,description,${HUBSPOT_HANDLER_PROPERTY}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
                 if (getOldRes.ok) {
@@ -830,11 +836,9 @@ export default async function handler(req, res) {
             }
             if (hubspot_owner_id !== undefined) {
                 const ownerStr = String(hubspot_owner_id || '').trim();
-                if (ownerStr) {
+                if (ownerStr && ownerStr !== '__NONE__') {
                     const validDealOwner = await resolveValidHubSpotOwnerId(ownerStr, auth.user?.email);
-                    if (validDealOwner) {
-                        properties.hubspot_owner_id = validDealOwner;
-                    }
+                    properties.hubspot_owner_id = validDealOwner || '';
                 } else {
                     properties.hubspot_owner_id = '';
                 }
@@ -873,6 +877,27 @@ export default async function handler(req, res) {
                 );
             }
 
+            const toDateKey = (val) => {
+                if (!val) return '';
+                const d = new Date(val);
+                if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+                return String(val).trim();
+            };
+
+            const formatDiffDate = (val) => {
+                if (!val) return '—';
+                const d = new Date(val);
+                if (!isNaN(d.getTime())) {
+                    return new Intl.DateTimeFormat('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                        timeZone: 'UTC'
+                    }).format(d);
+                }
+                return String(val);
+            };
+
             const diffParts = [];
             const changes = {};
 
@@ -903,14 +928,44 @@ export default async function handler(req, res) {
 
             const oldAmount = oldRecord.amount || '0';
             const newAmount = properties.amount !== undefined ? properties.amount : oldAmount;
-            if (newAmount !== oldAmount) {
-                changes.amount = { old: `$${Number(oldAmount).toLocaleString()}`, new: `$${Number(newAmount).toLocaleString()}` };
-                diffParts.push(`Amount ("$${Number(oldAmount).toLocaleString()}" → "$${Number(newAmount).toLocaleString()}")`);
+            if (Number(newAmount || 0) !== Number(oldAmount || 0)) {
+                changes.amount = { old: `$${Number(oldAmount || 0).toLocaleString()}`, new: `$${Number(newAmount || 0).toLocaleString()}` };
+                diffParts.push(`Amount ("$${Number(oldAmount || 0).toLocaleString()}" → "$${Number(newAmount || 0).toLocaleString()}")`);
             }
 
-            if (properties.closedate !== undefined && properties.closedate !== (oldRecord.closedate || '')) {
-                changes.closedate = { old: oldRecord.closedate || '—', new: properties.closedate || '—' };
-                diffParts.push(`Close Date ("${oldRecord.closedate || '—'}" → "${properties.closedate || '—'}")`);
+            if (properties.closedate !== undefined && toDateKey(properties.closedate) !== toDateKey(oldRecord.closedate)) {
+                const oldCloseDisplay = formatDiffDate(oldRecord.closedate);
+                const newCloseDisplay = formatDiffDate(properties.closedate);
+                changes.closedate = { old: oldCloseDisplay, new: newCloseDisplay };
+                diffParts.push(`Close Date ("${oldCloseDisplay}" → "${newCloseDisplay}")`);
+            }
+
+            if (properties.hubspot_owner_id !== undefined && String(properties.hubspot_owner_id || '') !== String(oldRecord.hubspot_owner_id || '')) {
+                const portalOwners = await getHubSpotOwners().catch(() => []);
+                const formatOwnerName = (oid) => {
+                    if (!oid) return 'No owner';
+                    const found = portalOwners.find(o => String(o.id) === String(oid));
+                    if (!found) return String(oid);
+                    return `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || String(oid);
+                };
+                const oldOwnerLabel = formatOwnerName(oldRecord.hubspot_owner_id);
+                const newOwnerLabel = formatOwnerName(properties.hubspot_owner_id);
+                changes.hubspot_owner_id = { old: oldOwnerLabel, new: newOwnerLabel };
+                diffParts.push(`Deal Owner ("${oldOwnerLabel}" → "${newOwnerLabel}")`);
+            }
+
+            if (properties.lead_source !== undefined) {
+                const normalizeSources = (raw) => String(raw || '').split(';').map(v => v.trim()).filter(Boolean);
+                const oldSources = normalizeSources(oldRecord.lead_source);
+                const newSources = normalizeSources(properties.lead_source);
+                const oldKey = [...oldSources].sort().join('|');
+                const newKey = [...newSources].sort().join('|');
+                if (oldKey !== newKey) {
+                    const oldLeadDisplay = oldSources.length > 0 ? oldSources.join(', ') : '—';
+                    const newLeadDisplay = newSources.length > 0 ? newSources.join(', ') : '—';
+                    changes.lead_source = { old: oldLeadDisplay, new: newLeadDisplay };
+                    diffParts.push(`Lead Source ("${oldLeadDisplay}" → "${newLeadDisplay}")`);
+                }
             }
 
             if (properties.dealtype !== undefined && properties.dealtype !== (oldRecord.dealtype || '')) {
@@ -923,9 +978,10 @@ export default async function handler(req, res) {
                 diffParts.push(`Priority ("${oldRecord.hs_priority || '—'}" → "${properties.hs_priority || '—'}")`);
             }
 
+            const dealLabel = newName ? `"${newName}" ` : '';
             const diffSummary = diffParts.length > 0
-                ? `Deal updated: ${diffParts.join(', ')}`
-                : `Deal updated (ID: ${dealId}): No fields changed`;
+                ? `Deal ${dealLabel}updated: ${diffParts.join(', ')}`
+                : `Deal ${dealLabel}updated (ID: ${dealId}): No fields changed`;
 
             const safeHubSpotPatch = async (url, token, initialProperties) => {
                 let propertiesToUpdate = { ...initialProperties };
@@ -1025,7 +1081,14 @@ export default async function handler(req, res) {
                 status: 'success',
                 type: 'deal',
                 operation: 'update',
-                entityInfo: { dealId, dealname: newName, amount: newAmount, changes },
+                entityInfo: {
+                    dealId,
+                    dealname: newName,
+                    amount: newAmount,
+                    pipeline: resolvePipelineName(newPipeline),
+                    dealstage: resolveStageName(newStage) || newStage,
+                    changes
+                },
                 user: auth.user,
                 statusCode: response.status,
                 message: `[${userName}] ${diffSummary}`,

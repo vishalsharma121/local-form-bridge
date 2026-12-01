@@ -109,14 +109,27 @@ export function resolveStageName(stageId, pipelines = []) {
 }
 
 /**
- * Replaces any [Stage: <id>] in message text with clean stage name.
+ * Replaces any [Stage: <id>] in message text with clean stage name and
+ * normalizes raw ISO timestamps in date diffs into readable dates (e.g. "Dec 31, 2026").
  */
 export function sanitizeStageMessage(message) {
   if (!message || typeof message !== 'string') return message || '';
-  return message.replace(/\[Stage:\s*([^\]]+)\]/gi, (match, rawStage) => {
-    const cleanStage = resolveStageName(rawStage);
-    return `[Stage: ${cleanStage}]`;
-  });
+  return message
+    .replace(/\[Stage:\s*([^\]]+)\]/gi, (match, rawStage) => {
+      const cleanStage = resolveStageName(rawStage);
+      return `[Stage: ${cleanStage}]`;
+    })
+    .replace(/"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)"/g, (match, isoStr) => {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return match;
+      const formatted = d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC'
+      });
+      return `"${formatted}"`;
+    });
 }
 
 /**
