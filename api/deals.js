@@ -8,6 +8,7 @@ import { getHubSpotOwners, getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId,
 import {
     HUBSPOT_HANDLER_PROPERTY,
     getHandlerOptionValue,
+    parseHandlerUserId,
     ensureHandlerOptionInHubSpot,
     updateHubSpotDealHandlers,
     resolveDealHandlerFromHubSpot
@@ -412,7 +413,11 @@ export default async function handler(req, res) {
                 await logSyncActivity({
                     type: 'deal',
                     operation: 'update',
-                    entityInfo: { dealIds: targetIds, assignedTo: assignedTo || null },
+                    entityInfo: {
+                        ...(targetIds.length === 1 ? { dealId: String(targetIds[0]) } : {}),
+                        dealIds: targetIds,
+                        assignedTo: assignedTo || null
+                    },
                     user: auth.user,
                     message: `${actionLabel} by ${auth.user?.name || 'Admin'}`,
                     status: 'success',
@@ -636,19 +641,19 @@ export default async function handler(req, res) {
 
             const dealData = await dealRes.json();
             if (!dealRes.ok) {
-                logSyncError({
+                await logSyncError({
                     type: 'deal',
                     operation: 'create',
-                    entityInfo: { dealName: dealname, amount: finalAmount },
+                    entityInfo: { dealname: dealname, amount: finalAmount },
                     statusCode: dealRes.status,
                     errorMessage: dealData.message || 'Failed to create deal in HubSpot',
                     details: dealData
                 });
-                logSyncActivity({
+                await logSyncActivity({
                     status: 'failure',
                     type: 'deal',
                     operation: 'create',
-                    entityInfo: { dealName: dealname, amount: finalAmount },
+                    entityInfo: { dealname: dealname, amount: finalAmount },
                     user: auth.user,
                     statusCode: dealRes.status,
                     message: dealData.message || 'Failed to create deal in HubSpot',
@@ -680,7 +685,7 @@ export default async function handler(req, res) {
                     },
                     user: auth.user,
                     statusCode: dealRes.status,
-                    message: `Deal created by ${userName}: ${dealname} ($${finalAmount})`,
+                    message: `Deal created by ${userName}: "${dealname.trim()}" ($${Number(finalAmount || 0).toLocaleString()}) [ID #${dealId}]`,
                     details: dealData
                 })
             ];
@@ -978,6 +983,31 @@ export default async function handler(req, res) {
                 diffParts.push(`Priority ("${oldRecord.hs_priority || '—'}" → "${properties.hs_priority || '—'}")`);
             }
 
+            if (properties[HUBSPOT_HANDLER_PROPERTY] !== undefined) {
+                const parseIds = (raw) => String(raw || '')
+                    .split(';')
+                    .map(v => parseHandlerUserId(v))
+                    .filter(Boolean);
+                const oldHandlerIds = parseIds(oldRecord[HUBSPOT_HANDLER_PROPERTY]);
+                const newHandlerIds = parseIds(properties[HUBSPOT_HANDLER_PROPERTY]);
+                const oldKey = [...oldHandlerIds].sort((a, b) => a - b).join(',');
+                const newKey = [...newHandlerIds].sort((a, b) => a - b).join(',');
+                if (oldKey !== newKey) {
+                    const allUsers = await listUsers().catch(() => []);
+                    const formatHandlers = (ids) => {
+                        if (!ids.length) return 'Unassigned';
+                        return ids.map(id => {
+                            const found = allUsers.find(u => Number(u.id) === Number(id));
+                            return found?.name || `User #${id}`;
+                        }).join(', ');
+                    };
+                    const oldHandlersDisplay = formatHandlers(oldHandlerIds);
+                    const newHandlersDisplay = formatHandlers(newHandlerIds);
+                    changes.assigned_handlers = { old: oldHandlersDisplay, new: newHandlersDisplay };
+                    diffParts.push(`Deal Handled By ("${oldHandlersDisplay}" → "${newHandlersDisplay}")`);
+                }
+            }
+
             const dealLabel = newName ? `"${newName}" ` : '';
             const diffSummary = diffParts.length > 0
                 ? `Deal ${dealLabel}updated: ${diffParts.join(', ')}`
@@ -1077,7 +1107,7 @@ export default async function handler(req, res) {
                 await createHubSpotNote({ objectType: 'deals', objectId: dealId, noteText: noteContent });
             }
 
-            logSyncActivity({
+            await logSyncActivity({
                 status: 'success',
                 type: 'deal',
                 operation: 'update',
@@ -1158,14 +1188,14 @@ export default async function handler(req, res) {
                 return res.status(response.status).json(data);
             }
 
-            logSyncActivity({
+            await logSyncActivity({
                 status: 'success',
                 type: 'deal',
                 operation: 'delete',
                 entityInfo: { dealId },
                 user: auth.user,
                 statusCode: 204,
-                message: `Deal deleted by ${auth.user?.name || 'User'} (ID: ${dealId})`,
+                message: `Deal deleted by ${auth.user?.name || 'User'} [ID #${dealId}]`,
                 details: null
             });
 

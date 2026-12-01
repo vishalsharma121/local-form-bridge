@@ -267,10 +267,12 @@ function AdminDashboardContent() {
       setDeals(prev => prependUniqueRecord(prev, newDeal));
       setTotalDealsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
     }
+    loadActivityLogs();
     setTimeout(() => {
       loadDeals(true);
+      loadActivityLogs();
     }, 3500);
-  }, [loadDeals]);
+  }, [loadDeals, loadActivityLogs]);
 
   const handleOptimisticContactDeleted = useCallback((contactId) => {
     if (!contactId) return;
@@ -422,6 +424,12 @@ function AdminDashboardContent() {
     loadAllData(false);
     triggerAutoRetry();
   }, [user, loadAllData, triggerAutoRetry]);
+
+  // Refresh Activity Feed whenever user switches directly to Activity Feed tab
+  useEffect(() => {
+    if (!user || activeTab !== 'activity-feed') return;
+    loadActivityLogs();
+  }, [user, activeTab, loadActivityLogs]);
 
   // LIVE AUTO-SYNC COUNTDOWN (Optimized 60-second gentle polling to prevent API saturation)
   useEffect(() => {

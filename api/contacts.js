@@ -856,7 +856,7 @@ export default async function handler(req, res) {
 
             if (!response.ok) {
                 console.error('❌ [API] HubSpot contact request failed:', response.status);
-                logSyncError({
+                await logSyncError({
                     type: 'contact',
                     operation: action || 'create',
                     entityInfo: { email: cleanEmail, name },
@@ -864,11 +864,12 @@ export default async function handler(req, res) {
                     errorMessage: data.message || 'Contact sync failed in HubSpot',
                     details: data
                 });
-                logSyncActivity({
+                await logSyncActivity({
                     status: 'failure',
                     type: 'contact',
                     operation: action || 'create',
                     entityInfo: { email: cleanEmail, name },
+                    user: auth.user,
                     statusCode: response.status,
                     message: data.message || 'Contact sync failed in HubSpot',
                     details: data
@@ -1005,14 +1006,14 @@ export default async function handler(req, res) {
                                 objectId: companyId,
                                 noteText: `📌 Company Created via Local Form Bridge\n• Created By: ${userName} (${auth.user?.email || 'N/A'})\n• Role: ${formatRole(auth.user?.role)}\n• Lead Source: ${effectiveLeadSource || 'Website Form'}\n• Timestamp: ${new Date().toLocaleString()}`
                             });
-                            logSyncActivity({
+                            await logSyncActivity({
                                 status: 'success',
                                 type: 'company',
                                 operation: 'create',
-                                entityInfo: { name: finalCompanyName, domain: finalCompanyDomain, id: companyId },
+                                entityInfo: { companyName: finalCompanyName, domain: finalCompanyDomain, companyId },
                                 user: auth.user,
                                 statusCode: compRes.status,
-                                message: `Company created by ${userName}: ${finalCompanyName}`,
+                                message: `Company created by ${userName}: "${finalCompanyName}" [ID #${companyId}]`,
                                 details: compData
                             });
                         } else {
@@ -1239,14 +1240,14 @@ export default async function handler(req, res) {
                                 objectId: dealId,
                                 noteText: `📌 Deal Created via Local Form Bridge\n• Created By: ${userName} (${auth.user?.email || 'N/A'})\n• Role: ${formatRole(auth.user?.role)}\n• Lead Source: ${effectiveLeadSource || 'Admin Dashboard'}\n• Timestamp: ${new Date().toLocaleString()}`
                             });
-                            logSyncActivity({
+                            await logSyncActivity({
                                 status: 'success',
                                 type: 'deal',
                                 operation: 'create',
-                                entityInfo: { dealName: finalDealName, amount: finalAmount, contactId, companyId, id: dealId },
+                                entityInfo: { dealname: finalDealName, amount: finalAmount, contactId, companyId, dealId },
                                 user: auth.user,
                                 statusCode: dealRes.status,
-                                message: `Deal created by ${userName}: ${finalDealName} ($${finalAmount})`,
+                                message: `Deal created by ${userName}: "${finalDealName}" ($${finalAmount}) [ID #${dealId}]`,
                                 details: dealData
                             });
                         } else {

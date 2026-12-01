@@ -435,14 +435,14 @@ export default async function handler(req, res) {
                     });
                     if (updateRes.ok) {
                         companyData = await updateRes.json();
-                        logSyncActivity({
+                        await logSyncActivity({
                             status: 'success',
                             type: 'company',
                             operation: 'update',
-                            entityInfo: { name: targetName, domain: targetDomain, id: companyData.id },
+                            entityInfo: { companyName: targetName, domain: targetDomain, companyId: companyData.id },
                             user: auth.user,
                             statusCode: 200,
-                            message: `Company updated by ${userName}: ${targetName}`,
+                            message: `Company updated by ${userName}: "${targetName}" [ID #${companyData.id}]`,
                             details: companyData
                         });
                     }
@@ -462,19 +462,19 @@ export default async function handler(req, res) {
 
                 companyData = await companyRes.json();
                 if (!companyRes.ok) {
-                    logSyncError({
+                    await logSyncError({
                         type: 'company',
                         operation: 'create',
-                        entityInfo: { name: targetName, domain: targetDomain },
+                        entityInfo: { companyName: targetName, domain: targetDomain },
                         statusCode: companyRes.status,
                         errorMessage: companyData.message || 'Failed to create company in HubSpot',
                         details: companyData
                     });
-                    logSyncActivity({
+                    await logSyncActivity({
                         status: 'failure',
                         type: 'company',
                         operation: 'create',
-                        entityInfo: { name: targetName, domain: targetDomain },
+                        entityInfo: { companyName: targetName, domain: targetDomain },
                         user: auth.user,
                         statusCode: companyRes.status,
                         message: companyData.message || 'Failed to create company in HubSpot',
@@ -493,10 +493,10 @@ export default async function handler(req, res) {
                         status: 'success',
                         type: 'company',
                         operation: 'create',
-                        entityInfo: { name: targetName, domain: targetDomain, id: companyData.id },
+                        entityInfo: { companyName: targetName, domain: targetDomain, companyId: companyData.id },
                         user: auth.user,
                         statusCode: companyRes.status,
-                        message: `Company created by ${userName}: ${targetName}`,
+                        message: `Company created by ${userName}: "${targetName}" [ID #${companyData.id}]`,
                         details: companyData
                     })
                 ];
@@ -845,11 +845,11 @@ export default async function handler(req, res) {
                 await createHubSpotNote({ objectType: 'companies', objectId: companyId, noteText: noteContent });
             }
 
-            logSyncActivity({
+            await logSyncActivity({
                 status: 'success',
                 type: 'company',
                 operation: 'update',
-                entityInfo: { companyId, name: finalName, domain: finalDomain, changes },
+                entityInfo: { companyId, companyName: finalName, domain: finalDomain, changes },
                 user: auth.user,
                 statusCode: response.status,
                 message: `[${userName}] ${diffSummary}`,
@@ -906,14 +906,14 @@ export default async function handler(req, res) {
                 return res.status(response.status).json(data);
             }
 
-            logSyncActivity({
+            await logSyncActivity({
                 status: 'success',
                 type: 'company',
                 operation: 'delete',
                 entityInfo: { companyId },
                 user: auth.user,
                 statusCode: 204,
-                message: `Company deleted by ${auth.user?.name || 'User'} (ID: ${companyId})`,
+                message: `Company deleted by ${auth.user?.name || 'User'} [ID #${companyId}]`,
                 details: null
             });
 
