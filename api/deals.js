@@ -488,7 +488,7 @@ export default async function handler(req, res) {
 
             const finalAmount = parseNumericAmount(amount);
 
-            const chosenOwnerId = await resolveValidHubSpotOwnerId(hubspot_owner_id, auth.user?.email);
+            const chosenOwnerId = await resolveValidHubSpotOwnerId(hubspot_owner_id, auth.user?.email, true);
 
             const userName = auth.user?.name || 'Admin User';
             const userEmail = auth.user?.email || 'admin@system';

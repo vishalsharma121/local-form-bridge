@@ -1187,12 +1187,18 @@ export default async function handler(req, res) {
                     if (!dealId && !dealError) {
                         console.log(`💼 [API] Creating new Deal "${finalDealName}" in Stage "${finalDealStage}"`);
                         
+                        const dealOwnerId = validOwnerId || (
+                            String(requestedOwnerId || '').trim() === '__NONE__'
+                                ? null
+                                : await resolveValidHubSpotOwnerId(null, auth.user?.email, true)
+                        );
                         const dealBody = {
                             properties: {
                                 dealname: finalDealName,
                                 pipeline: finalPipeline,
                                 dealstage: finalDealStage,
                                 amount: finalAmount,
+                                ...(dealOwnerId ? { hubspot_owner_id: String(dealOwnerId) } : {}),
                             },
                             associations: [
                                 {

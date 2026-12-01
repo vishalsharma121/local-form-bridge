@@ -93,6 +93,22 @@ export default function DealsView({
 
   // Metadata from HubSpot
   const [owners, setOwners] = useState([]);
+
+  // Resolve default HubSpot owner: logged-in user's matching HubSpot seat first, otherwise Hub Dev (info@starkedge.com)
+  const defaultOwnerId = useMemo(() => {
+    if (!owners || owners.length === 0) return '';
+    const emailMatch = user?.email
+      ? owners.find(o => (o.email || '').toLowerCase().trim() === user.email.toLowerCase().trim())
+      : null;
+    if (emailMatch) return String(emailMatch.id);
+
+    const hubDev = owners.find(o =>
+      (o.email || '').toLowerCase().trim() === 'info@starkedge.com' ||
+      `${o.firstName || ''} ${o.lastName || ''}`.trim().toLowerCase() === 'hub dev' ||
+      String(o.id) === '665213'
+    );
+    return String(hubDev?.id || owners[0].id);
+  }, [owners, user?.email]);
   const [dealTypes, setDealTypes] = useState([
     { value: '', label: '-- Select Deal Type --' },
     { value: 'newbusiness', label: 'New Business' },
@@ -810,6 +826,14 @@ export default function DealsView({
     }
   }, [defaultUpworkPipeline]);
 
+  // Whenever HubSpot owners load, default Deal owner to Hub Dev (or user's matching owner) if unset
+  useEffect(() => {
+    if (!defaultOwnerId) return;
+    setNewDealData(prev => (
+      prev.hubspot_owner_id ? prev : { ...prev, hubspot_owner_id: defaultOwnerId }
+    ));
+  }, [defaultOwnerId]);
+
   // Whenever the authenticated user is known/loaded, ensure newDealData defaults to the creator
   useEffect(() => {
     if (currentUserId) {
@@ -1134,7 +1158,7 @@ export default function DealsView({
       dealstage: targetStage,
       amount: '',
       closedate: getDefaultCloseDate(),
-      hubspot_owner_id: '',
+      hubspot_owner_id: defaultOwnerId,
       assigned_user_id: currentUserId ? String(currentUserId) : '',
       assigned_user_ids: currentUserId ? [currentUserId] : [],
       deal_lead_source: [],
@@ -1165,15 +1189,12 @@ export default function DealsView({
   const handleOpenCreateModal = () => {
     const targetPipeline = defaultUpworkPipeline;
     const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
-    const matchingOwner = user?.email
-      ? owners.find(o => (o.email || '').toLowerCase().trim() === user.email.toLowerCase().trim())
-      : null;
 
     setNewDealData(prev => ({
       ...prev,
       pipeline: (prev.pipeline && prev.pipeline !== 'default') ? prev.pipeline : (targetPipeline?.id || '2741596885'),
       dealstage: (prev.pipeline && prev.pipeline !== 'default') ? prev.dealstage : targetStage,
-      hubspot_owner_id: prev.hubspot_owner_id || (matchingOwner ? String(matchingOwner.id) : ''),
+      hubspot_owner_id: prev.hubspot_owner_id || defaultOwnerId || '665213',
       assigned_user_id: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
         ? String(prev.assigned_user_ids[0])
         : (currentUserId ? String(currentUserId) : ''),
@@ -1423,7 +1444,7 @@ export default function DealsView({
           dealstage: targetStage,
           amount: '',
           closedate: getDefaultCloseDate(),
-          hubspot_owner_id: '',
+          hubspot_owner_id: defaultOwnerId,
           assigned_user_id: currentUserId ? String(currentUserId) : '',
           assigned_user_ids: currentUserId ? [currentUserId] : [],
           deal_lead_source: [],
@@ -2385,7 +2406,7 @@ export default function DealsView({
                         onChange={(e) => setNewDealData({ ...newDealData, hubspot_owner_id: e.target.value })}
                         className="w-full appearance-none px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all cursor-pointer text-xs sm:text-sm pr-9"
                       >
-                        <option value="">No owner (Unassigned)</option>
+                        <option value="__NONE__">No owner (Unassigned)</option>
                         {owners.map((o) => (
                           <option key={o.id} value={o.id}>
                             {o.name || `${o.firstName || ''} ${o.lastName || ''}`.trim() || o.email} {o.email ? `(${o.email})` : ''}

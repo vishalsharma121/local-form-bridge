@@ -280,7 +280,7 @@ export default async function handler(req, res) {
                 properties.domain = targetDomain;
             }
 
-            const chosenOwnerId = await resolveValidHubSpotOwnerId(hubspot_owner_id, auth.user?.email);
+            const chosenOwnerId = await resolveValidHubSpotOwnerId(hubspot_owner_id, auth.user?.email, true);
             if (chosenOwnerId) {
                 properties.hubspot_owner_id = String(chosenOwnerId);
                 console.log(`👤 [API] Setting HubSpot Owner ID ${chosenOwnerId}`);
