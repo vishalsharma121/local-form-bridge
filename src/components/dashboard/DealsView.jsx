@@ -130,6 +130,13 @@ export default function DealsView({
     { value: 'Old Client', label: 'Old Client' }
   ]);
 
+  const defaultLeadSourceValue = useMemo(() => {
+    const match = (dealLeadSources || []).find(
+      s => (s.value || '').toLowerCase() === 'upwork' || (s.label || '').toLowerCase() === 'upwork'
+    );
+    return match ? match.value : 'Upwork';
+  }, [dealLeadSources]);
+
   useEffect(() => {
     let isMounted = true;
     async function fetchMetadata() {
@@ -797,7 +804,7 @@ export default function DealsView({
     hubspot_owner_id: '',
     assigned_user_id: user?.id || user?.userId ? String(user?.id || user?.userId) : '',
     assigned_user_ids: (user?.id || user?.userId) ? [Number(user?.id || user?.userId)] : [],
-    deal_lead_source: [],
+    deal_lead_source: ['Upwork'],
     dealtype: '',
     hs_priority: '',
     contactId: '',
@@ -1161,7 +1168,7 @@ export default function DealsView({
       hubspot_owner_id: defaultOwnerId,
       assigned_user_id: currentUserId ? String(currentUserId) : '',
       assigned_user_ids: currentUserId ? [currentUserId] : [],
-      deal_lead_source: [],
+      deal_lead_source: [defaultLeadSourceValue],
       dealtype: '',
       hs_priority: '',
       contactId: '',
@@ -1195,6 +1202,9 @@ export default function DealsView({
       pipeline: (prev.pipeline && prev.pipeline !== 'default') ? prev.pipeline : (targetPipeline?.id || '2741596885'),
       dealstage: (prev.pipeline && prev.pipeline !== 'default') ? prev.dealstage : targetStage,
       hubspot_owner_id: prev.hubspot_owner_id || defaultOwnerId || '665213',
+      deal_lead_source: (prev.deal_lead_source && prev.deal_lead_source.length > 0)
+        ? prev.deal_lead_source
+        : [defaultLeadSourceValue],
       assigned_user_id: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
         ? String(prev.assigned_user_ids[0])
         : (currentUserId ? String(currentUserId) : ''),
@@ -1447,7 +1457,7 @@ export default function DealsView({
           hubspot_owner_id: defaultOwnerId,
           assigned_user_id: currentUserId ? String(currentUserId) : '',
           assigned_user_ids: currentUserId ? [currentUserId] : [],
-          deal_lead_source: [],
+          deal_lead_source: [defaultLeadSourceValue],
           dealtype: '',
           hs_priority: '',
           contactId: '',
