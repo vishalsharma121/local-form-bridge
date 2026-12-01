@@ -288,7 +288,7 @@ export default function DealsView({
           <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-purple-600 to-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
             {getInitials(h.name)}
           </span>
-          <span className="truncate max-w-[120px]">{self ? 'You' : h.name}</span>
+          <span className="truncate max-w-[120px]">{h.name}</span>
         </span>
       );
     }
