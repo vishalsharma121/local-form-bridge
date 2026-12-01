@@ -65,6 +65,9 @@ export default function DealsView({
   onRefreshDeals,
   onRefreshContacts,
   onRefreshCompanies,
+  onDealCreated,
+  onCompanyCreated,
+  onContactCreated,
   adminKey
 }) {
   const { user, getAuthHeaders, can, isSuperAdmin } = useAuth();
@@ -962,7 +965,9 @@ export default function DealsView({
       setCompanySearchText('');
       setQuickCompanyData({ name: '', domain: '' });
 
-      if (onRefreshCompanies) {
+      if (data.formattedCompany && onCompanyCreated) {
+        onCompanyCreated(data.formattedCompany);
+      } else if (onRefreshCompanies) {
         onRefreshCompanies();
       }
     } catch (err) {
@@ -1099,7 +1104,9 @@ export default function DealsView({
       setContactSearchText('');
       setQuickContactData({ name: '', email: '', phone: '' });
 
-      if (onRefreshContacts) {
+      if (data.formattedContact && onContactCreated) {
+        onContactCreated(data.formattedContact);
+      } else if (onRefreshContacts) {
         onRefreshContacts();
       }
     } catch (err) {
@@ -1347,6 +1354,9 @@ export default function DealsView({
         if (compRes.ok) {
           const compData = await compRes.json();
           companyId = compData.id || compData.company?.id;
+          if (compData.formattedCompany && onCompanyCreated) {
+            onCompanyCreated(compData.formattedCompany);
+          }
         }
       }
 
@@ -1388,6 +1398,13 @@ export default function DealsView({
         throw new Error(dealData.error || dealData.message || dealData.details?.message || `Failed to create deal (HTTP ${dealRes.status})`);
       }
 
+      // Instant optimistic UI update so the new deal appears immediately
+      if (dealData.formattedDeal && onDealCreated) {
+        onDealCreated(dealData.formattedDeal);
+      } else if (onRefreshDeals) {
+        onRefreshDeals();
+      }
+
       if (addAnother) {
         setCreateSuccessMsg('Deal created successfully! Form reset for next deal.');
         const targetPipeline = defaultUpworkPipeline;
@@ -1415,20 +1432,20 @@ export default function DealsView({
         });
         setContactSearchText('');
         setCompanySearchText('');
-        if (onRefreshDeals) onRefreshDeals();
-        if (onRefreshCompanies && companyId) onRefreshCompanies();
+        if (!dealData.formattedDeal && onRefreshDeals) onRefreshDeals();
+        if (onRefreshCompanies && companyId && !newDealData.companyName) onRefreshCompanies();
         if (onRefreshContacts && newDealData.contactId) onRefreshContacts();
-        setTimeout(() => setCreateSuccessMsg(''), 2500);
+        setTimeout(() => setCreateSuccessMsg(''), 2000);
       } else {
         setCreateSuccessMsg('Deal created successfully in HubSpot CRM!');
         setTimeout(() => {
           setCreateSuccessMsg('');
           setCreateErrorMsg('');
           resetCreateDealModal();
-          if (onRefreshDeals) onRefreshDeals();
-          if (onRefreshCompanies && companyId) onRefreshCompanies();
+          if (!dealData.formattedDeal && onRefreshDeals) onRefreshDeals();
+          if (onRefreshCompanies && companyId && !newDealData.companyName) onRefreshCompanies();
           if (onRefreshContacts && newDealData.contactId) onRefreshContacts();
-        }, 1400);
+        }, 400);
       }
     } catch (err) {
       setCreateErrorMsg(err.message || 'Something went wrong creating the deal.');

@@ -541,13 +541,19 @@ export default async function handler(req, res) {
             let finalAssignedTo = assigned_to || null;
             let finalAssignedEmail = assigned_user_email || null;
 
-            if (!finalAssignedTo && handlerIds.length > 0) {
+            let resolvedHandlersList = [];
+            if (handlerIds.length > 0) {
                 try {
                     const allUsers = await listUsers();
                     const matched = allUsers.filter(u => handlerIds.includes(Number(u.id)));
                     if (matched.length > 0) {
-                        finalAssignedTo = matched.map(u => u.name || u.email).join(', ');
-                        finalAssignedEmail = matched[0]?.email || null;
+                        resolvedHandlersList = matched.map(u => ({ id: Number(u.id), name: u.name || u.email, email: u.email || '' }));
+                        if (!finalAssignedTo) {
+                            finalAssignedTo = matched.map(u => u.name || u.email).join(', ');
+                        }
+                        if (!finalAssignedEmail) {
+                            finalAssignedEmail = matched[0]?.email || null;
+                        }
                     }
                 } catch (uErr) {
                     console.warn('⚠️ [API] Failed to resolve handler names:', uErr.message);
@@ -557,12 +563,13 @@ export default async function handler(req, res) {
             if (creatorUid && handlerIds.includes(creatorUid)) {
                 if (!finalAssignedTo) finalAssignedTo = userName;
                 if (!finalAssignedEmail) finalAssignedEmail = userEmail;
+                if (resolvedHandlersList.length === 0) {
+                    resolvedHandlersList = [{ id: creatorUid, name: userName, email: userEmail }];
+                }
             }
 
             if (handlerIds.length > 0) {
-                for (const hid of handlerIds) {
-                    await ensureHandlerOptionInHubSpot(hid);
-                }
+                await Promise.all(handlerIds.map(hid => ensureHandlerOptionInHubSpot(hid)));
                 properties[HUBSPOT_HANDLER_PROPERTY] = handlerIds.map(hid => getHandlerOptionValue(hid)).join(';');
             }
 
@@ -642,54 +649,78 @@ export default async function handler(req, res) {
 
             const dealId = dealData.id;
             console.log(`✅ [API] Deal created with ID: ${dealId}`);
-            await recordLeadSource(dealId, 'deal', 'Admin Dashboard', userName, creatorUid, userEmail);
-            if (finalAssignedUserId) {
-                await assignDeal(dealId, finalAssignedUserId, finalAssignedTo, finalAssignedEmail, userName);
-            }
 
-            // Attach creator Note in HubSpot
             const noteContent = `📌 Deal Created via Local Form Bridge\n• Created By: ${userName} (${userEmail})\n• Handled By: ${finalAssignedTo || 'Unassigned'}\n• Role: ${formatRole(auth.user?.role)}\n• Lead Source: Admin Dashboard\n• Timestamp: ${new Date().toLocaleString()}`;
-            await createHubSpotNote({ objectType: 'deals', objectId: dealId, noteText: noteContent });
 
-            logSyncActivity({
-                status: 'success',
-                type: 'deal',
-                operation: 'create',
-                entityInfo: { dealName: dealname, amount: finalAmount, id: dealId },
-                user: auth.user,
-                statusCode: dealRes.status,
-                message: `Deal created by ${userName}: ${dealname} ($${finalAmount})`,
-                details: dealData
-            });
+            // Run DB tracking, HubSpot note, and associations in parallel for fast response
+            const postTasks = [
+                recordLeadSource(dealId, 'deal', 'Admin Dashboard', userName, creatorUid, userEmail)
+                    .then(() => finalAssignedUserId ? assignDeal(dealId, finalAssignedUserId, finalAssignedTo, finalAssignedEmail, userName) : null),
+                createHubSpotNote({ objectType: 'deals', objectId: dealId, noteText: noteContent }),
+                logSyncActivity({
+                    status: 'success',
+                    type: 'deal',
+                    operation: 'create',
+                    entityInfo: { dealName: dealname, amount: finalAmount, id: dealId },
+                    user: auth.user,
+                    statusCode: dealRes.status,
+                    message: `Deal created by ${userName}: ${dealname} ($${finalAmount})`,
+                    details: dealData
+                })
+            ];
 
             if (contactId) {
-                try {
-                    await fetch(
+                postTasks.push(
+                    fetch(
                         `https://api.hubapi.com/crm/v3/objects/deals/${dealId}/associations/contacts/${contactId}/deal_to_contact`,
                         { method: 'PUT', headers }
-                    );
-                    console.log(`🔗 [API] Associated Deal ${dealId} with Contact ${contactId}`);
-                } catch (assocErr) {
-                    console.warn('⚠️ [API] Contact association warning:', assocErr.message);
-                }
+                    ).catch(assocErr => console.warn('⚠️ [API] Contact association warning:', assocErr.message))
+                );
             }
 
             if (companyId) {
-                try {
-                    await fetch(
+                postTasks.push(
+                    fetch(
                         `https://api.hubapi.com/crm/v3/objects/deals/${dealId}/associations/companies/${companyId}/deal_to_company`,
                         { method: 'PUT', headers }
-                    );
-                    console.log(`🔗 [API] Associated Deal ${dealId} with Company ${companyId}`);
-                } catch (assocErr) {
-                    console.warn('⚠️ [API] Company association warning:', assocErr.message);
-                }
+                    ).catch(assocErr => console.warn('⚠️ [API] Company association warning:', assocErr.message))
+                );
             }
+
+            await Promise.allSettled(postTasks);
+
+            const formattedDeal = {
+                id: dealId,
+                dealname: dealData.properties?.dealname || dealname.trim(),
+                pipeline: dealData.properties?.pipeline || finalPipeline,
+                dealstage: dealData.properties?.dealstage || finalStage,
+                amount: dealData.properties?.amount || finalAmount || '0',
+                closedate: dealData.properties?.closedate || properties.closedate || null,
+                hubspot_owner_id: dealData.properties?.hubspot_owner_id || properties.hubspot_owner_id || '',
+                dealtype: dealData.properties?.dealtype || properties.dealtype || '',
+                hs_priority: dealData.properties?.hs_priority || properties.hs_priority || '',
+                lead_source: 'Admin Dashboard',
+                hubspot_lead_source: dealData.properties?.lead_source || properties.lead_source || '',
+                created_by: userName,
+                created_by_user_id: creatorUid,
+                created_by_email: userEmail,
+                assigned_to: finalAssignedTo || null,
+                assigned_user_id: finalAssignedUserId,
+                assigned_user_email: finalAssignedEmail,
+                assigned_user_ids: handlerIds,
+                assigned_user_emails: resolvedHandlersList.map(h => h.email).filter(Boolean),
+                assigned_handlers: resolvedHandlersList,
+                assigned_at: new Date().toISOString(),
+                assigned_by: userName,
+                description: dealData.properties?.description || properties.description || '',
+                createdate: dealData.properties?.createdate || dealData.createdAt || new Date().toISOString(),
+            };
 
             invalidateDealsCache();
             return res.status(200).json({
                 success: true,
                 deal: dealData,
+                formattedDeal,
             });
         } catch (err) {
             console.error('🔥 [API] Create deal error:', err);

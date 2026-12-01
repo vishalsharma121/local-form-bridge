@@ -337,6 +337,9 @@ export default function ContactsView({
   onRefreshContacts,
   onRefreshCompanies,
   onRefreshDeals,
+  onContactCreated,
+  onCompanyCreated,
+  onDealCreated,
   adminKey
 }) {
   const { getAuthHeaders, can } = useAuth();
@@ -652,7 +655,11 @@ export default function ContactsView({
       }));
       setIsQuickCreateCompanyOpen(false);
       setCompanySearchText('');
-      if (onRefreshCompanies) onRefreshCompanies();
+      if (data.formattedCompany && onCompanyCreated) {
+        onCompanyCreated(data.formattedCompany);
+      } else if (onRefreshCompanies) {
+        onRefreshCompanies();
+      }
     } catch (err) {
       setQuickCompanyError(err.message || 'Failed to create company');
     } finally {
@@ -693,7 +700,11 @@ export default function ContactsView({
       }));
       setIsQuickCreateDealOpen(false);
       setDealSearchText('');
-      if (onRefreshDeals) onRefreshDeals();
+      if (data.formattedDeal && onDealCreated) {
+        onDealCreated(data.formattedDeal);
+      } else if (onRefreshDeals) {
+        onRefreshDeals();
+      }
     } catch (err) {
       setQuickDealError(err.message || 'Failed to create deal');
     } finally {
@@ -765,15 +776,28 @@ export default function ContactsView({
         throw new Error(data.error || data.message || `Failed to create contact (HTTP ${res.status})`);
       }
 
+      // Instant optimistic UI insertion on page 1 so contact appears immediately
+      if (data.formattedContact) {
+        setServerContacts(prev => [
+          data.formattedContact,
+          ...prev.filter(c => String(c.id) !== String(data.formattedContact.id))
+        ]);
+        setServerFilteredTotal(prev => prev + 1);
+        setServerCrmTotal(prev => (typeof prev === 'number' ? prev + 1 : prev));
+        if (onContactCreated) onContactCreated(data.formattedContact);
+      } else if (onRefreshContacts) {
+        onRefreshContacts();
+      }
+
       if (addAnother) {
         setCreateSuccessMsg('Contact created successfully! Form reset for next contact.');
         setNewContactData(initialContactState);
         setIsQuickCreateCompanyOpen(false);
         setIsQuickCreateDealOpen(false);
-        if (onRefreshContacts) onRefreshContacts();
+        if (!data.formattedContact && onRefreshContacts) onRefreshContacts();
         if (onRefreshCompanies && (newContactData.companyId || newContactData.companyName)) onRefreshCompanies();
         if (onRefreshDeals && (newContactData.dealId || newContactData.dealName)) onRefreshDeals();
-        setTimeout(() => setCreateSuccessMsg(''), 2500);
+        setTimeout(() => setCreateSuccessMsg(''), 2000);
       } else {
         setCreateSuccessMsg('Contact created successfully in HubSpot CRM!');
         setTimeout(() => {
@@ -783,10 +807,10 @@ export default function ContactsView({
           setNewContactData(initialContactState);
           setIsQuickCreateCompanyOpen(false);
           setIsQuickCreateDealOpen(false);
-          if (onRefreshContacts) onRefreshContacts();
+          if (!data.formattedContact && onRefreshContacts) onRefreshContacts();
           if (onRefreshCompanies && (newContactData.companyId || newContactData.companyName)) onRefreshCompanies();
           if (onRefreshDeals && (newContactData.dealId || newContactData.dealName)) onRefreshDeals();
-        }, 1400);
+        }, 400);
       }
     } catch (err) {
       setCreateErrorMsg(err.message || 'Something went wrong creating the contact.');
@@ -959,10 +983,14 @@ export default function ContactsView({
     return { startDateParam: '', endDateParam: '' };
   }, [dateRange, customStart, customEnd]);
 
+  const prevRefreshTriggerRef = useRef(refreshTrigger);
+
   // Fetch active page directly from HubSpot via /api/contacts server-side pagination
   useEffect(() => {
     const controller = new AbortController();
     let isMounted = true;
+    const isManualRefresh = prevRefreshTriggerRef.current !== refreshTrigger;
+    prevRefreshTriggerRef.current = refreshTrigger;
 
     async function fetchContactsPage() {
       setPageLoading(true);
@@ -975,6 +1003,7 @@ export default function ContactsView({
           stage: selectedLifecycleFilter,
           source: selectedSourceFilter
         });
+        if (isManualRefresh) params.set('refresh', 'true');
         if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
         if (selectedRecordSources.length > 0) {
           params.set('recordSource', selectedRecordSources.join(','));

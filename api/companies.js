@@ -84,7 +84,7 @@ async function fetchAllCompaniesFromHubSpot(token) {
             }
 
             if (i + 3 < pageOffsets.length) {
-                await new Promise(r => setTimeout(r, 80));
+                await new Promise(r => setTimeout(r, 20));
             }
         }
     }
@@ -436,6 +436,12 @@ export default async function handler(req, res) {
                             details: companyData
                         });
                     }
+                    if (contactId && companyData?.id) {
+                        await fetch(
+                            `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}/associations/companies/${companyData.id}/contact_to_company`,
+                            { method: 'PUT', headers }
+                        ).catch(assocErr => console.warn('⚠️ [API] Company association warning:', assocErr.message));
+                    }
                 }
             } else {
                 const companyRes = await safeHubSpotFetch('https://api.hubapi.com/crm/v3/objects/companies', {
@@ -467,42 +473,62 @@ export default async function handler(req, res) {
                     return res.status(companyRes.status).json(companyData);
                 }
                 const companyId = companyData.id;
-                await recordLeadSource(companyId, 'company', 'Admin Dashboard', userName, auth.user?.userId, auth.user?.email);
-
-                // Attach creator Note in HubSpot
+                console.log(`✅ [API] Company created with ID: ${companyId}`);
                 const noteContent = `📌 Company Created via Local Form Bridge\n• Created By: ${userName} (${userEmail})\n• Role: ${formatRole(auth.user?.role)}\n• Lead Source: Admin Dashboard\n• Timestamp: ${new Date().toLocaleString()}`;
-                await createHubSpotNote({ objectType: 'companies', objectId: companyId, noteText: noteContent });
 
-                logSyncActivity({
-                    status: 'success',
-                    type: 'company',
-                    operation: 'create',
-                    entityInfo: { name: targetName, domain: targetDomain, id: companyData.id },
-                    user: auth.user,
-                    statusCode: companyRes.status,
-                    message: `Company created by ${userName}: ${targetName}`,
-                    details: companyData
-                });
-            }
+                const postTasks = [
+                    recordLeadSource(companyId, 'company', 'Admin Dashboard', userName, auth.user?.userId, auth.user?.email),
+                    createHubSpotNote({ objectType: 'companies', objectId: companyId, noteText: noteContent }),
+                    logSyncActivity({
+                        status: 'success',
+                        type: 'company',
+                        operation: 'create',
+                        entityInfo: { name: targetName, domain: targetDomain, id: companyData.id },
+                        user: auth.user,
+                        statusCode: companyRes.status,
+                        message: `Company created by ${userName}: ${targetName}`,
+                        details: companyData
+                    })
+                ];
 
-            const companyId = companyData.id;
-
-            if (contactId) {
-                try {
-                    await fetch(
-                        `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}/associations/companies/${companyId}/contact_to_company`,
-                        { method: 'PUT', headers }
+                if (contactId) {
+                    postTasks.push(
+                        fetch(
+                            `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}/associations/companies/${companyId}/contact_to_company`,
+                            { method: 'PUT', headers }
+                        ).catch(assocErr => console.warn('⚠️ [API] Company association warning:', assocErr.message))
                     );
-                    console.log(`🔗 [API] Associated Contact ${contactId} with Company ${companyId}`);
-                } catch (assocErr) {
-                    console.warn('⚠️ [API] Company association warning:', assocErr.message);
                 }
+
+                await Promise.allSettled(postTasks);
             }
+
+            const p = companyData.properties || {};
+            const formattedCompany = {
+                id: companyData.id,
+                name: p.name || targetName || p.domain || 'Unnamed Company',
+                domain: p.domain || targetDomain || '—',
+                hubspot_owner_id: p.hubspot_owner_id || properties.hubspot_owner_id || '',
+                industry: p.industry || properties.industry || '',
+                type: p.type || properties.type || '',
+                city: p.city || properties.city || '',
+                state: p.state || properties.state || '',
+                zip: p.zip || properties.zip || '',
+                numberofemployees: p.numberofemployees || properties.numberofemployees || '',
+                annualrevenue: p.annualrevenue || properties.annualrevenue || '',
+                timezone: p.timezone || properties.timezone || '',
+                description: p.description || properties.description || '',
+                linkedin_company_page: p.linkedin_company_page || properties.linkedin_company_page || '',
+                lead_source: 'Admin Dashboard',
+                created_by: userName,
+                createdate: p.createdate || companyData.createdAt || new Date().toISOString(),
+            };
 
             invalidateCompaniesCache();
             return res.status(200).json({
                 success: true,
                 company: companyData,
+                formattedCompany,
             });
         } catch (err) {
             console.error('🔥 [API] Create company error:', err);

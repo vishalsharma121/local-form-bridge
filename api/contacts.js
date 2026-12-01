@@ -871,7 +871,6 @@ export default async function handler(req, res) {
 
             const contactId = data.id;
             console.log(`✅ [API] Contact ${action} successful. ID: ${contactId}`);
-            await recordLeadSource(contactId, 'contact', effectiveLeadSource, userName, auth.user?.userId, auth.user?.email);
 
             const noteContent = `📌 Contact ${action === 'create' ? 'Created' : 'Updated'} via Local Form Bridge
 • Application: Local Form Bridge
@@ -880,18 +879,20 @@ export default async function handler(req, res) {
 • Lead Source: ${effectiveLeadSource}
 • Timestamp: ${new Date().toLocaleString()}`;
 
-            await createHubSpotNote({ objectType: 'contacts', objectId: contactId, noteText: noteContent });
-
-            logSyncActivity({
-                status: 'success',
-                type: 'contact',
-                operation: action || 'create',
-                entityInfo: { email: cleanEmail, name, id: contactId },
-                user: auth.user,
-                statusCode: response.status,
-                message: `Contact ${action} successful (${cleanEmail})`,
-                details: data
-            });
+            await Promise.allSettled([
+                recordLeadSource(contactId, 'contact', effectiveLeadSource, userName, auth.user?.userId, auth.user?.email),
+                createHubSpotNote({ objectType: 'contacts', objectId: contactId, noteText: noteContent }),
+                logSyncActivity({
+                    status: 'success',
+                    type: 'contact',
+                    operation: action || 'create',
+                    entityInfo: { email: cleanEmail, name, id: contactId },
+                    user: auth.user,
+                    statusCode: response.status,
+                    message: `Contact ${action} successful (${cleanEmail})`,
+                    details: data
+                })
+            ]);
 
             let companyId = reqCompanyId ? String(reqCompanyId).trim() : null;
             let companyError = null;
@@ -1261,20 +1262,21 @@ export default async function handler(req, res) {
                     }
 
                     if (dealId) {
-                        try {
-                            await fetch(
+                        const dealAssocTasks = [
+                            fetch(
                                 `https://api.hubapi.com/crm/v3/objects/deals/${dealId}/associations/contacts/${contactId}/deal_to_contact`,
                                 { method: 'PUT', headers }
-                            );
-                            if (companyId) {
-                                await fetch(
+                            )
+                        ];
+                        if (companyId) {
+                            dealAssocTasks.push(
+                                fetch(
                                     `https://api.hubapi.com/crm/v3/objects/deals/${dealId}/associations/companies/${companyId}/deal_to_company`,
                                     { method: 'PUT', headers }
-                                );
-                            }
-                        } catch {
-                            // Ignored
+                                )
+                            );
                         }
+                        await Promise.allSettled(dealAssocTasks);
                     }
                 } catch (dealErr) {
                     dealError = { message: dealErr.message || 'Deal processing error' };
@@ -1303,10 +1305,36 @@ export default async function handler(req, res) {
 
             const debugMode = req.headers['x-debug-mode'] === 'true';
 
+            const contactProps = data.properties || {};
+            const formattedContact = {
+                id: contactId,
+                firstname: contactProps.firstname || firstname || '',
+                lastname: contactProps.lastname || lastname || '',
+                name: `${contactProps.firstname || firstname || ''} ${contactProps.lastname || lastname || ''}`.trim() || 'Lead',
+                email: contactProps.email || cleanEmail || '',
+                phone: contactProps.phone || properties.phone || '',
+                jobtitle: contactProps.jobtitle || properties.jobtitle || '',
+                hubspot_owner_id: contactProps.hubspot_owner_id || properties.hubspot_owner_id || '',
+                lifecyclestage: contactProps.lifecyclestage || properties.lifecyclestage || 'lead',
+                hs_lead_status: contactProps.hs_lead_status || properties.hs_lead_status || '',
+                associatedCompanyIds: companyId ? [String(companyId)] : [],
+                associatedDealIds: dealId ? [String(dealId)] : [],
+                subject: contactProps.subject || properties.subject || '',
+                message: contactProps.message || properties.message || '',
+                lead_source: effectiveLeadSource,
+                record_source: 'CRM_UI',
+                record_source_label: 'Bridge Portal',
+                record_source_detail: '',
+                created_by: userName,
+                created_by_user_id: auth.user?.userId || null,
+                createdate: contactProps.createdate || data.createdAt || new Date().toISOString(),
+            };
+
             invalidateContactsCache();
             return res.status(200).json({
                 ...data,
                 action,
+                formattedContact,
                 companyId,
                 companyName: finalCompanyName,
                 companyDomain: finalCompanyDomain,

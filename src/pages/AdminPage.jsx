@@ -127,13 +127,14 @@ function AdminDashboardContent() {
     }
   }, [getAuthHeaders, logout, can]);
 
-  const loadCompanies = useCallback(async () => {
+  const loadCompanies = useCallback(async (forceRefresh = false) => {
     if (!can('view', 'companies')) {
       setCompanies([]);
       return null;
     }
     try {
-      const res = await fetch('/api/companies', {
+      const url = forceRefresh ? '/api/companies?refresh=true' : '/api/companies';
+      const res = await fetch(url, {
         headers: getAuthHeaders(),
       });
       if (res.status === 401) {
@@ -188,6 +189,44 @@ function AdminDashboardContent() {
     }
     return null;
   }, [getAuthHeaders, logout, can, isSuperAdmin]);
+
+  const prependUniqueRecord = (list, item) => {
+    if (!item || !item.id) return list;
+    const idStr = String(item.id);
+    return [item, ...list.filter(existing => String(existing.id) !== idStr)];
+  };
+
+  // Instant optimistic UI insert + deferred HubSpot search index reconciliation
+  const handleOptimisticContactCreated = useCallback((newContact) => {
+    if (newContact) {
+      setContacts(prev => prependUniqueRecord(prev, newContact));
+      setTotalContactsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    // Reconcile after HubSpot Search index catches up (~3.5s) without blocking UI
+    setTimeout(() => {
+      loadContacts(false);
+    }, 3500);
+  }, [loadContacts]);
+
+  const handleOptimisticCompanyCreated = useCallback((newCompany) => {
+    if (newCompany) {
+      setCompanies(prev => prependUniqueRecord(prev, newCompany));
+      setTotalCompaniesCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    setTimeout(() => {
+      loadCompanies(true);
+    }, 3500);
+  }, [loadCompanies]);
+
+  const handleOptimisticDealCreated = useCallback((newDeal) => {
+    if (newDeal) {
+      setDeals(prev => prependUniqueRecord(prev, newDeal));
+      setTotalDealsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    setTimeout(() => {
+      loadDeals(true);
+    }, 3500);
+  }, [loadDeals]);
 
   const loadErrorLogs = useCallback(async () => {
     if (!can('view', 'logs')) {
@@ -506,8 +545,11 @@ function AdminDashboardContent() {
                 selectedContact={selectedContact}
                 setSelectedContact={setSelectedContact}
                 onRefreshContacts={() => loadContacts(false)}
-                onRefreshCompanies={() => loadCompanies()}
+                onRefreshCompanies={() => loadCompanies(true)}
                 onRefreshDeals={() => loadDeals(true)}
+                onContactCreated={handleOptimisticContactCreated}
+                onCompanyCreated={handleOptimisticCompanyCreated}
+                onDealCreated={handleOptimisticDealCreated}
               />
             ) : (
               <AccessRestrictedView
@@ -524,7 +566,8 @@ function AdminDashboardContent() {
                 companies={filteredCompanies}
                 loading={loading}
                 error={error}
-                onRefreshCompanies={() => loadCompanies()}
+                onRefreshCompanies={() => loadCompanies(true)}
+                onCompanyCreated={handleOptimisticCompanyCreated}
               />
             ) : (
               <AccessRestrictedView
@@ -547,7 +590,10 @@ function AdminDashboardContent() {
                 companies={companies}
                 onRefreshDeals={() => loadDeals(true)}
                 onRefreshContacts={() => loadContacts(false)}
-                onRefreshCompanies={() => loadCompanies()}
+                onRefreshCompanies={() => loadCompanies(true)}
+                onDealCreated={handleOptimisticDealCreated}
+                onCompanyCreated={handleOptimisticCompanyCreated}
+                onContactCreated={handleOptimisticContactCreated}
               />
             ) : (
               <AccessRestrictedView

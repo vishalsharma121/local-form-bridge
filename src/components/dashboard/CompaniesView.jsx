@@ -104,6 +104,7 @@ export default function CompaniesView({
   loading = false,
   error = null,
   onRefreshCompanies,
+  onCompanyCreated,
   adminKey
 }) {
   const { getAuthHeaders, can } = useAuth();
@@ -667,20 +668,24 @@ export default function CompaniesView({
       }
 
       setSuccessMsg('Company created successfully in HubSpot CRM!');
-      if (onRefreshCompanies) onRefreshCompanies();
+      if (data.formattedCompany && onCompanyCreated) {
+        onCompanyCreated(data.formattedCompany);
+      } else if (onRefreshCompanies) {
+        onRefreshCompanies();
+      }
 
       if (addAnother) {
+        setNewCompanyData(initialCompanyForm);
         setTimeout(() => {
           setSuccessMsg('');
-          setNewCompanyData(initialCompanyForm);
-        }, 1200);
+        }, 1800);
       } else {
         setTimeout(() => {
           setSuccessMsg('');
           setCreateErrorMsg('');
           setShowCreateModal(false);
           setNewCompanyData(initialCompanyForm);
-        }, 1200);
+        }, 400);
       }
     } catch (err) {
       setCreateErrorMsg(err.message || 'Something went wrong creating the company.');
