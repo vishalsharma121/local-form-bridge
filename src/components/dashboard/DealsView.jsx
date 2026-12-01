@@ -640,34 +640,41 @@ export default function DealsView({
     setActionSuccess('');
 
     try {
-      const assignedIds = Array.isArray(editDealData.assigned_user_ids)
-        ? editDealData.assigned_user_ids.map(Number)
-        : (editDealData.assigned_user_id ? [Number(editDealData.assigned_user_id)] : []);
+      const assignedIds = isSuperAdmin
+        ? (Array.isArray(editDealData.assigned_user_ids)
+            ? editDealData.assigned_user_ids.map(Number)
+            : (editDealData.assigned_user_id ? [Number(editDealData.assigned_user_id)] : []))
+        : [];
 
-      const assignedMembers = teamMembers.filter(m => assignedIds.includes(Number(m.id)));
+      const assignedMembers = isSuperAdmin ? teamMembers.filter(m => assignedIds.includes(Number(m.id))) : [];
       const assignedNames = assignedMembers.map(m => m.name).join(', ');
       const assignedEmails = assignedMembers.map(m => m.email).filter(Boolean);
+
+      const editPayload = {
+        id: editingDeal.id,
+        dealname: editDealData.dealname.trim(),
+        pipeline: editDealData.pipeline,
+        dealstage: editDealData.dealstage,
+        amount: editDealData.amount,
+        closedate: editDealData.closedate || '',
+        hubspot_owner_id: editDealData.hubspot_owner_id || '',
+        deal_lead_source: editDealData.deal_lead_source,
+        dealtype: editDealData.dealtype || '',
+        hs_priority: editDealData.hs_priority || ''
+      };
+
+      if (isSuperAdmin) {
+        editPayload.assigned_user_id = assignedIds[0] || null;
+        editPayload.assigned_user_ids = assignedIds;
+        editPayload.assigned_to = assignedNames || null;
+        editPayload.assigned_user_email = assignedEmails[0] || null;
+        editPayload.assigned_user_emails = assignedEmails;
+      }
 
       const res = await fetch('/api/deals', {
         method: 'PUT',
         headers: getAuthHeaders(),
-        body: JSON.stringify({
-          id: editingDeal.id,
-          dealname: editDealData.dealname.trim(),
-          pipeline: editDealData.pipeline,
-          dealstage: editDealData.dealstage,
-          amount: editDealData.amount,
-          closedate: editDealData.closedate || '',
-          hubspot_owner_id: editDealData.hubspot_owner_id || '',
-          assigned_user_id: assignedIds[0] || null,
-          assigned_user_ids: assignedIds,
-          assigned_to: assignedNames || null,
-          assigned_user_email: assignedEmails[0] || null,
-          assigned_user_emails: assignedEmails,
-          deal_lead_source: editDealData.deal_lead_source,
-          dealtype: editDealData.dealtype || '',
-          hs_priority: editDealData.hs_priority || ''
-        })
+        body: JSON.stringify(editPayload)
       });
 
       const data = await res.json();
@@ -3120,13 +3127,31 @@ export default function DealsView({
                   </div>
                 </div>
 
-                {renderHandlerSelector(
-                  editDealData.assigned_user_ids,
-                  (next) => setEditDealData(prev => ({
-                    ...prev,
-                    assigned_user_ids: next,
-                    assigned_user_id: next[0] ? String(next[0]) : ''
-                  }))
+                {isSuperAdmin ? (
+                  renderHandlerSelector(
+                    editDealData.assigned_user_ids,
+                    (next) => setEditDealData(prev => ({
+                      ...prev,
+                      assigned_user_ids: next,
+                      assigned_user_id: next[0] ? String(next[0]) : ''
+                    }))
+                  )
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Deal Handled By (Assigned Sales Team Members)
+                      </label>
+                      <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200 inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3 text-slate-400" />
+                        <span>Admin Managed</span>
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
+                      <div>{getHandlerBadge(editingDeal)}</div>
+                      <span className="text-[11px] text-slate-400 font-medium">Only admins can change handlers</span>
+                    </div>
+                  </div>
                 )}
 
                 <div className="pt-2 flex items-center justify-end gap-2">
