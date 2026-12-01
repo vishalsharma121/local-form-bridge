@@ -29,6 +29,66 @@ function invalidateDealsCache() {
 }
 
 /**
+ * Checks whether a non-admin team member explicitly owns, created, or is assigned to handle a deal.
+ * Strictly relies on explicit assignment (`deal_handled_by` / handler fields) and creator attribution
+ * rather than loose deal-title string matching.
+ */
+function isTeamMemberDealAccessible(user, deal) {
+    const userEmail = (user?.email || '').toLowerCase().trim();
+    const userId = Number(user?.userId || user?.id);
+    const userName = (user?.name || '').toLowerCase().trim();
+
+    const isAssignedId = Boolean(
+        userId && (
+            (Array.isArray(deal.assigned_user_ids) && deal.assigned_user_ids.map(Number).includes(userId)) ||
+            (deal.assigned_user_id && Number(deal.assigned_user_id) === userId)
+        )
+    );
+
+    const isAssignedEmail = Boolean(
+        userEmail && (
+            (Array.isArray(deal.assigned_user_emails) && deal.assigned_user_emails.some(e => (e || '').toLowerCase().trim() === userEmail)) ||
+            (deal.assigned_user_email && deal.assigned_user_email.toLowerCase().trim() === userEmail)
+        )
+    );
+
+    const assignedNameTokens = deal.assigned_to
+        ? String(deal.assigned_to).split(',').map(n => n.trim().toLowerCase()).filter(Boolean)
+        : [];
+    const isAssignedName = Boolean(
+        userName && (
+            (Array.isArray(deal.assigned_handlers) && deal.assigned_handlers.some(h => (h?.name || '').toLowerCase().trim() === userName)) ||
+            assignedNameTokens.includes(userName)
+        )
+    );
+
+    const hsRaw = String(deal.hs_handler_raw || '').trim().toLowerCase();
+    const expectedOptVal = userId ? getHandlerOptionValue(userId).toLowerCase() : '';
+    const hsRawParts = hsRaw ? hsRaw.split(';').map(p => p.trim()).filter(Boolean) : [];
+    const isHubSpotAssigned = Boolean(
+        hsRaw && (
+            (expectedOptVal && (hsRaw === expectedOptVal || hsRawParts.includes(expectedOptVal))) ||
+            (userEmail && (hsRaw === userEmail || hsRawParts.includes(userEmail))) ||
+            (userName && (hsRaw === userName || hsRawParts.includes(userName)))
+        )
+    );
+
+    const matchCreatorId = Boolean(userId && deal.created_by_user_id && Number(deal.created_by_user_id) === userId);
+    const matchCreatorEmail = Boolean(userEmail && deal.created_by_email && deal.created_by_email.toLowerCase().trim() === userEmail);
+    const matchDescriptionEmail = Boolean(userEmail && deal.description && deal.description.toLowerCase().includes(userEmail));
+
+    return Boolean(
+        isAssignedId ||
+        isAssignedEmail ||
+        isAssignedName ||
+        isHubSpotAssigned ||
+        matchCreatorId ||
+        matchCreatorEmail ||
+        matchDescriptionEmail
+    );
+}
+
+/**
  * Concurrently fetches all deals from HubSpot using Search API pagination.
  */
 async function fetchAllDealsFromHubSpot(token) {
@@ -264,33 +324,7 @@ export default async function handler(req, res) {
             let visibleDeals = deals;
 
             if (!isSuperAdmin) {
-                const userEmail = (auth.user?.email || '').toLowerCase().trim();
-                const userId = Number(auth.user?.userId || auth.user?.id);
-                const userName = (auth.user?.name || '').toLowerCase().trim();
-
-                visibleDeals = deals.filter((d) => {
-                    // 1. Explicit Assignment to Team Member (single or multi-handler)
-                    const isAssignedId = (d.assigned_user_ids && d.assigned_user_ids.map(Number).includes(userId)) ||
-                                         (d.assigned_user_id && Number(d.assigned_user_id) === userId);
-                    const isAssignedEmail = (d.assigned_user_emails && d.assigned_user_emails.includes(userEmail)) ||
-                                            (d.assigned_user_email && d.assigned_user_email.toLowerCase().trim() === userEmail);
-                    const isAssignedName = (d.assigned_handlers && d.assigned_handlers.some(h => (h.name || '').toLowerCase().trim() === userName)) ||
-                                           (d.assigned_to && d.assigned_to.toLowerCase().includes(userName));
-
-                    // 2. Self-Created Deals
-                    const matchCreatorId = d.created_by_user_id && Number(d.created_by_user_id) === userId;
-                    const matchCreatorEmail = d.created_by_email && d.created_by_email.toLowerCase().trim() === userEmail;
-                    const matchDescriptionEmail = userEmail && d.description && d.description.toLowerCase().includes(userEmail);
-
-                    // 3. Fallback: Deal title contains team member name (e.g. "upwork - Rakesh - ...")
-                    const isNameInTitle = userName && userName.length >= 3 && d.dealname && (
-                        d.dealname.toLowerCase().startsWith(`upwork - ${userName}`) ||
-                        d.dealname.toLowerCase().includes(`- ${userName} -`) ||
-                        d.dealname.toLowerCase().includes(`- ${userName}`)
-                    );
-
-                    return Boolean(isAssignedId || isAssignedEmail || isAssignedName || matchCreatorId || matchCreatorEmail || matchDescriptionEmail || isNameInTitle);
-                });
+                visibleDeals = deals.filter((d) => isTeamMemberDealAccessible(auth.user, d));
                 console.log(`🔒 [API/Deals] Filtered deals for team member "${auth.user?.email}": ${visibleDeals.length} of ${deals.length} deals visible`);
             }
 
@@ -707,7 +741,7 @@ export default async function handler(req, res) {
             let oldRecord = {};
             try {
                 const getOldRes = await fetch(
-                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=dealname,pipeline,dealstage,amount,closedate,hubspot_owner_id,dealtype,hs_priority,${HUBSPOT_HANDLER_PROPERTY}`,
+                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=dealname,pipeline,dealstage,amount,closedate,hubspot_owner_id,dealtype,hs_priority,description,${HUBSPOT_HANDLER_PROPERTY}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
                 if (getOldRes.ok) {
@@ -720,29 +754,13 @@ export default async function handler(req, res) {
 
             const isSuperAdmin = auth.user?.role === 'super_admin' || auth.user?.role === 'super admin' || auth.user?.role === 'admin';
             if (!isSuperAdmin) {
-                const userEmail = (auth.user?.email || '').toLowerCase().trim();
-                const userId = Number(auth.user?.userId || auth.user?.id);
-                const userName = (auth.user?.name || '').toLowerCase().trim();
                 const sourcesMap = await getLeadSourcesMap();
-                const srcInfo = sourcesMap[String(dealId)];
-
-                const hsHandlerRaw = String(oldRecord[HUBSPOT_HANDLER_PROPERTY] || '').trim().toLowerCase();
-                const expectedOptVal = getHandlerOptionValue(userId).toLowerCase();
-                const rawParts = hsHandlerRaw.split(';').map(p => p.trim());
-                const isHubSpotAssigned = Boolean(
-                    hsHandlerRaw && (
-                        (expectedOptVal && (hsHandlerRaw === expectedOptVal || rawParts.includes(expectedOptVal))) ||
-                        (userEmail && (hsHandlerRaw === userEmail || rawParts.includes(userEmail))) ||
-                        (userName && (hsHandlerRaw === userName || rawParts.includes(userName)))
-                    )
-                );
-
-                const isOwner = isHubSpotAssigned ||
-                                (srcInfo?.created_by_user_id && Number(srcInfo.created_by_user_id) === userId) ||
-                                (srcInfo?.created_by_email && srcInfo.created_by_email.toLowerCase().trim() === userEmail) ||
-                                (srcInfo?.assigned_user_id && Number(srcInfo.assigned_user_id) === userId) ||
-                                (srcInfo?.assigned_user_email && srcInfo.assigned_user_email.toLowerCase().trim() === userEmail) ||
-                                (srcInfo?.assigned_to && srcInfo.assigned_to.toLowerCase().trim() === userName);
+                const srcInfo = sourcesMap[String(dealId)] || {};
+                const isOwner = isTeamMemberDealAccessible(auth.user, {
+                    ...srcInfo,
+                    hs_handler_raw: oldRecord[HUBSPOT_HANDLER_PROPERTY],
+                    description: oldRecord.description || ''
+                });
                 if (!isOwner) {
                     return res.status(403).json({ error: 'Permission denied. Team members can only update deals assigned to them or created by them.' });
                 }
