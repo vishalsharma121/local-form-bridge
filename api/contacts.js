@@ -1752,7 +1752,7 @@ export default async function handler(req, res) {
                 entityInfo: { contactId },
                 user: auth.user,
                 statusCode: 204,
-                message: `Contact deleted by ${auth.user?.name || 'User'} (ID: ${contactId})`,
+                message: `Contact deleted by ${auth.user?.name || 'User'} [ID #${contactId}]`,
                 details: null
             });
 
