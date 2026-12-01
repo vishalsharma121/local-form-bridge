@@ -27,10 +27,13 @@ async function handleSyncActivity(req, res) {
 
     if (req.method === 'GET') {
         const forceReconcile = req.query?.force === 'true' || req.query?.force === true;
-        // Reconcile external activities in the background so GET returns immediately without blocking
-        reconcileExternalHubSpotActivities(forceReconcile).catch(err => {
-            console.warn('⚠️ [API] Background HubSpot reconciliation warning:', err.message);
-        });
+        // Reconcile external activities cleanly (bounded timeout so endpoint always responds promptly)
+        await Promise.race([
+            reconcileExternalHubSpotActivities(forceReconcile).catch(err => {
+                console.warn('⚠️ [API] HubSpot reconciliation warning:', err.message);
+            }),
+            new Promise(resolve => setTimeout(resolve, 2500))
+        ]);
 
         let activities = await getSyncActivities();
 
