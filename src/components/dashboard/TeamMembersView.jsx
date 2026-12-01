@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../context/AuthContext';
 import { getUserEffectivePermissions, formatRole } from '../../../lib/permissions';
+import { formatDate } from '../../utils/dateFilterUtils';
 import { 
   UserCheck, 
   UserX,
@@ -846,7 +847,7 @@ export default function TeamMembersView() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold text-slate-500 whitespace-nowrap">
-                        {u.created_at ? new Date(u.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'}
+                        {formatDate(u.created_at, 'N/A')}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">

@@ -29,6 +29,7 @@ import {
   Layers
 } from 'lucide-react';
 import { getSourceBadge } from './ContactsView';
+import { formatDateTime } from '../../utils/dateFilterUtils';
 
 export function getOperationBadge(operation) {
   const op = (operation || '').toLowerCase().trim();
@@ -533,7 +534,7 @@ export default function ErrorLogsView({
                         <td className="px-4 py-4 font-mono text-xs text-slate-500 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            <span>{new Date(log.timestamp).toLocaleString()}</span>
+                            <span>{formatDateTime(log.timestamp)}</span>
                           </div>
                         </td>
 
@@ -662,7 +663,7 @@ export default function ErrorLogsView({
                     <span className="font-mono text-xs font-bold text-slate-400">#{selectedLog.id}</span>
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    {new Date(selectedLog.timestamp).toLocaleString()}
+                    {formatDateTime(selectedLog.timestamp)}
                   </p>
                 </div>
               </div>

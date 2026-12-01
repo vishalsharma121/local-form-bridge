@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Info
 } from 'lucide-react';
+import { formatDateTime } from '../../utils/dateFilterUtils';
 
 export default function RetryQueueView({
   errorLogs = [],
@@ -361,7 +362,7 @@ export default function RetryQueueView({
                         <td className="px-4 py-4 font-mono text-xs text-slate-500 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            <span>{new Date(log.timestamp).toLocaleString()}</span>
+                            <span>{formatDateTime(log.timestamp)}</span>
                           </div>
                         </td>
 

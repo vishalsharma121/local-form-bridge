@@ -41,6 +41,7 @@ import {
   User
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { formatDate, formatShortDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
 
 function LinkedInIcon({ className = 'w-4 h-4' }) {
   return (
@@ -1037,8 +1038,8 @@ export default function CompaniesView({
                       <td className="px-4 py-3.5 text-slate-500 text-xs font-medium whitespace-nowrap">
                         {c.createdate ? (
                           <div className="space-y-0.5">
-                            <div className="font-semibold text-slate-700">{new Date(c.createdate).toLocaleDateString()}</div>
-                            <div className="text-[10px] text-slate-400">{new Date(c.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                            <div className="font-semibold text-slate-700">{formatDate(c.createdate)}</div>
+                            <div className="text-[10px] text-slate-400">{formatTime(c.createdate)}</div>
                           </div>
                         ) : '—'}
                       </td>
@@ -1264,7 +1265,7 @@ export default function CompaniesView({
                               )}
                             </div>
                             <div className="text-[11px] text-slate-500 font-mono truncate mt-0.5">
-                              {exactMatchingDomainCompany.domain} {exactMatchingDomainCompany.createdate ? `• Created ${new Date(exactMatchingDomainCompany.createdate).toLocaleDateString()}` : ''}
+                              {exactMatchingDomainCompany.domain} {exactMatchingDomainCompany.createdate ? `• Created ${formatDate(exactMatchingDomainCompany.createdate)}` : ''}
                             </div>
                           </div>
                           <button
@@ -2017,7 +2018,7 @@ export default function CompaniesView({
                       <div className="text-[10px] uppercase font-semibold text-slate-400 mb-0.5">Last Contacted</div>
                       <div className="font-bold text-slate-800 text-[11px] truncate">
                         {companyDetailMeta?.lastContacted ? (
-                          new Date(companyDetailMeta.lastContacted).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' + new Date(companyDetailMeta.lastContacted).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          `${formatShortDate(companyDetailMeta.lastContacted)} ${formatTime(companyDetailMeta.lastContacted)}`
                         ) : '—'}
                       </div>
                     </div>
@@ -2265,7 +2266,7 @@ export default function CompaniesView({
                       <span>Created Date & Time</span>
                     </div>
                     <div className="text-xs font-bold text-slate-700">
-                      {new Date(selectedCompany.createdate).toLocaleDateString()} at {new Date(selectedCompany.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatDateTime(selectedCompany.createdate)}
                     </div>
                   </div>
                 )}
@@ -2432,10 +2433,7 @@ export default function CompaniesView({
                     ) : (
                       <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
                         {filteredActivities.map((act) => {
-                          const dateObj = act.timestamp ? new Date(act.timestamp) : null;
-                          const formattedDate = dateObj
-                            ? `${dateObj.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} at ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                            : '—';
+                          const formattedDate = formatDateTime(act.timestamp);
 
                           // 1. Email Card (Matching HubSpot CRM Email Timeline)
                           if (act.type === 'email') {
@@ -2492,9 +2490,9 @@ export default function CompaniesView({
                           if (act.type === 'task') {
                             const isCompleted = act.status === 'COMPLETED';
                             const isCollapsed = collapsedActivityIds.has(act.id);
-                            const dueDateObj = act.dueDate ? new Date(act.dueDate) : (act.timestamp ? new Date(act.timestamp) : null);
-                            const dueDateStr = dueDateObj ? dueDateObj.toLocaleDateString() : '—';
-                            const dueTimeStr = dueDateObj ? dueDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+                            const dueDateObj = act.dueDate || act.timestamp || null;
+                            const dueDateStr = formatDate(dueDateObj);
+                            const dueTimeStr = formatTime(dueDateObj);
 
                             return (
                               <div

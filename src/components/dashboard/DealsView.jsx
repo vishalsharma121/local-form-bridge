@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { resolveStageName } from '../../utils/stageResolver';
+import { formatDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
 
 const getDefaultCloseDate = () => {
   const now = new Date();
@@ -2053,8 +2054,8 @@ export default function DealsView({
                       <td className="px-4 py-3.5 text-slate-500 text-xs font-medium whitespace-nowrap">
                         {d.createdate ? (
                           <div className="space-y-0.5">
-                            <div className="font-semibold text-slate-700">{new Date(d.createdate).toLocaleDateString()}</div>
-                            <div className="text-[10px] text-slate-400">{new Date(d.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                            <div className="font-semibold text-slate-700">{formatDate(d.createdate)}</div>
+                            <div className="text-[10px] text-slate-400">{formatTime(d.createdate)}</div>
                           </div>
                         ) : '—'}
                       </td>
@@ -3305,7 +3306,7 @@ export default function DealsView({
                     <span>Projected Close Date</span>
                   </div>
                   <div className="font-extrabold text-slate-900 text-sm">
-                    {selectedDeal.closedate ? new Date(selectedDeal.closedate).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
+                    {formatDate(selectedDeal.closedate)}
                   </div>
                   <div className="text-[10px] text-slate-400 font-medium">Target close date</div>
                 </div>
@@ -3392,7 +3393,7 @@ export default function DealsView({
                     <span>Created Date & Time</span>
                   </div>
                   <div className="text-xs font-bold text-slate-700">
-                    {new Date(selectedDeal.createdate).toLocaleDateString()} at {new Date(selectedDeal.createdate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {formatDateTime(selectedDeal.createdate)}
                   </div>
                 </div>
               )}
@@ -3571,21 +3572,15 @@ export default function DealsView({
                     ) : (
                       <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
                         {filteredActivities.map((act) => {
-                          const dateObj = act.timestamp ? new Date(act.timestamp) : null;
-                          const formattedDate = dateObj
-                            ? `${dateObj.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} at ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                            : '—';
+                          const formattedDate = formatDateTime(act.timestamp);
 
                           // Task Card
                           if (act.type === 'task') {
                             const isCompleted = act.status === 'COMPLETED';
                             const isCollapsed = collapsedActivityIds.has(act.id);
-                            const dueDateObj = act.dueDate ? new Date(act.dueDate) : (act.timestamp ? new Date(act.timestamp) : null);
-                            const dueDay = dueDateObj ? String(dueDateObj.getDate()).padStart(2, '0') : '22';
-                            const dueMonth = dueDateObj ? String(dueDateObj.getMonth() + 1).padStart(2, '0') : '11';
-                            const dueYear = dueDateObj ? dueDateObj.getFullYear() : '2026';
-                            const dueDateStr = `${dueDay}/${dueMonth}/${dueYear}`;
-                            const dueTimeStr = dueDateObj ? dueDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '11:20 AM';
+                            const dueDateObj = act.dueDate || act.timestamp || null;
+                            const dueDateStr = formatDate(dueDateObj);
+                            const dueTimeStr = formatTime(dueDateObj, '11:20 AM');
 
                             return (
                               <div

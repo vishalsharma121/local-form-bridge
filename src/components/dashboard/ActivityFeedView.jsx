@@ -32,6 +32,7 @@ import {
 import { getSourceBadge, getCreatorBadge } from './ContactsView';
 import { useAuth } from '../../context/AuthContext';
 import { renderFormattedActivityMessage } from '../../utils/stageResolver';
+import { formatDateTime } from '../../utils/dateFilterUtils';
 
 function ActivityPropertiesCard({ activity }) {
   if (!activity) return null;
@@ -548,7 +549,7 @@ export default function ActivityFeedView({
                       <td className="px-4 py-4 font-mono text-xs text-slate-500 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{new Date(act.timestamp).toLocaleString()}</span>
+                          <span>{formatDateTime(act.timestamp)}</span>
                         </div>
                       </td>
 
@@ -671,7 +672,7 @@ export default function ActivityFeedView({
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Timestamp</span>
-                  <span className="font-mono text-slate-700">{new Date(selectedActivity.timestamp).toLocaleString()}</span>
+                  <span className="font-mono text-slate-700">{formatDateTime(selectedActivity.timestamp)}</span>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Status Code</span>

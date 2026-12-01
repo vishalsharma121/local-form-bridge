@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { getSourceBadge, DEAL_STAGES } from './ContactsView';
 import { STAGE_NAME_MAP, resolveStageName } from '../../utils/stageResolver';
+import { formatShortDate, formatTime } from '../../utils/dateFilterUtils';
 
 function formatDealStage(stage) {
   if (!stage) return 'General Pipeline';
@@ -722,7 +723,7 @@ export default function OverviewView({
 
                           <div className="flex flex-col items-end shrink-0 gap-1">
                             <span className="text-[10px] font-bold text-slate-400">
-                              {c.createdate ? new Date(c.createdate).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }) : 'Recent'}
+                              {formatShortDate(c.createdate)}
                             </span>
                             {getSourceBadge(c.lead_source, c.created_by)}
                           </div>
@@ -757,7 +758,7 @@ export default function OverviewView({
                             {act.message || 'Sync operation'}
                           </div>
                           <div className="text-[11px] text-slate-400 font-medium mt-0.5">
-                            {new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {formatTime(act.timestamp)}
                           </div>
                         </div>
                       </div>

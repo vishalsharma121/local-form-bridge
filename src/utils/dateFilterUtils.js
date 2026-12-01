@@ -50,3 +50,53 @@ export function filterByDateRange(items = [], dateProp = 'createdate', rangeKey 
     return true;
   });
 }
+
+/**
+ * Formats a date into a clean, unambiguous display string: "Dec 1, 2026".
+ */
+export function formatDate(value, fallback = '—') {
+  if (!value) return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return fallback;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+/**
+ * Formats a compact date without year: "Dec 1".
+ */
+export function formatShortDate(value, fallback = 'Recent') {
+  if (!value) return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return fallback;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/**
+ * Formats a time into clean 12-hour format: "12:13 PM".
+ */
+export function formatTime(value, fallback = '') {
+  if (!value) return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return fallback;
+  return d.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Formats date and time together cleanly: "Dec 1, 2026 at 12:13 PM".
+ */
+export function formatDateTime(value, fallback = '—') {
+  if (!value) return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return fallback;
+  return `${formatDate(d)} at ${formatTime(d)}`;
+}
