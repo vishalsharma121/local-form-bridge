@@ -32,7 +32,7 @@ async function handleSyncActivity(req, res) {
             reconcileExternalHubSpotActivities(forceReconcile).catch(err => {
                 console.warn('⚠️ [API] HubSpot reconciliation warning:', err.message);
             }),
-            new Promise(resolve => setTimeout(resolve, 2500))
+            new Promise(resolve => setTimeout(resolve, 4000))
         ]);
 
         let activities = await getSyncActivities();

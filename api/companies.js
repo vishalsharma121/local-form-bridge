@@ -747,9 +747,12 @@ export default async function handler(req, res) {
                 }
             }
 
+            const finalName = properties.name !== undefined ? properties.name : (oldRecord.name || 'Company');
+            const finalDomain = properties.domain !== undefined ? properties.domain : (oldRecord.domain || '—');
+            const compLabel = finalName ? `"${finalName}" ` : '';
             const diffSummary = diffParts.length > 0
-                ? `Company updated: ${diffParts.join(', ')}`
-                : `Company updated (ID: ${companyId}): No fields changed`;
+                ? `Company ${compLabel}updated: ${diffParts.join(', ')} [ID #${companyId}]`
+                : `Company ${compLabel}updated: No fields changed [ID #${companyId}]`;
 
             const safeHubSpotPatch = async (url, token, initialProperties) => {
                 let propertiesToUpdate = { ...initialProperties };
@@ -819,9 +822,6 @@ export default async function handler(req, res) {
                 token,
                 properties
             );
-
-            const finalName = properties.name !== undefined ? properties.name : (oldRecord.name || 'Company');
-            const finalDomain = properties.domain !== undefined ? properties.domain : (oldRecord.domain || '—');
 
             const data = await response.json();
 

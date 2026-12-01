@@ -1010,8 +1010,8 @@ export default async function handler(req, res) {
 
             const dealLabel = newName ? `"${newName}" ` : '';
             const diffSummary = diffParts.length > 0
-                ? `Deal ${dealLabel}updated: ${diffParts.join(', ')}`
-                : `Deal ${dealLabel}updated (ID: ${dealId}): No fields changed`;
+                ? `Deal ${dealLabel}updated: ${diffParts.join(', ')} [ID #${dealId}]`
+                : `Deal ${dealLabel}updated: No fields changed [ID #${dealId}]`;
 
             const safeHubSpotPatch = async (url, token, initialProperties) => {
                 let propertiesToUpdate = { ...initialProperties };

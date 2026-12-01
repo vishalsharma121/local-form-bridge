@@ -1552,8 +1552,8 @@ export default async function handler(req, res) {
             }
 
             const diffSummary = diffParts.length > 0
-                ? `Contact updated: ${diffParts.join(', ')}`
-                : `Contact updated (ID: ${contactId}): No fields changed`;
+                ? `Contact updated: ${diffParts.join(', ')} [ID #${contactId}]`
+                : `Contact updated: No fields changed [ID #${contactId}]`;
 
             const safeHubSpotPatch = async (url, token, initialProperties) => {
                 let propertiesToUpdate = { ...initialProperties };
