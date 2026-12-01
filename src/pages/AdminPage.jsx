@@ -223,78 +223,6 @@ function AdminDashboardContent() {
     return null;
   }, [getAuthHeaders, logout, can, isSuperAdmin]);
 
-  const prependUniqueRecord = (list, item) => {
-    if (!item || !item.id) return list;
-    const idStr = String(item.id);
-    return [item, ...list.filter(existing => String(existing.id) !== idStr)];
-  };
-
-  // Instant optimistic UI insert + deferred HubSpot search index reconciliation
-  const handleOptimisticContactCreated = useCallback((newContact) => {
-    if (newContact && newContact.id) {
-      recentContactsRef.current.set(String(newContact.id), {
-        item: newContact,
-        expiresAt: Date.now() + RECENT_TTL_MS
-      });
-      setContacts(prev => prependUniqueRecord(prev, newContact));
-      setTotalContactsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
-    }
-    setTimeout(() => {
-      loadContacts(false);
-    }, 3500);
-  }, [loadContacts]);
-
-  const handleOptimisticCompanyCreated = useCallback((newCompany) => {
-    if (newCompany && newCompany.id) {
-      recentCompaniesRef.current.set(String(newCompany.id), {
-        item: newCompany,
-        expiresAt: Date.now() + RECENT_TTL_MS
-      });
-      setCompanies(prev => prependUniqueRecord(prev, newCompany));
-      setTotalCompaniesCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
-    }
-    setTimeout(() => {
-      loadCompanies(true);
-    }, 3500);
-  }, [loadCompanies]);
-
-  const handleOptimisticDealCreated = useCallback((newDeal) => {
-    if (newDeal && newDeal.id) {
-      recentDealsRef.current.set(String(newDeal.id), {
-        item: newDeal,
-        expiresAt: Date.now() + RECENT_TTL_MS
-      });
-      setDeals(prev => prependUniqueRecord(prev, newDeal));
-      setTotalDealsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
-    }
-    loadActivityLogs();
-    setTimeout(() => {
-      loadDeals(true);
-      loadActivityLogs();
-    }, 3500);
-  }, [loadDeals, loadActivityLogs]);
-
-  const handleOptimisticContactDeleted = useCallback((contactId) => {
-    if (!contactId) return;
-    recentContactsRef.current.delete(String(contactId));
-    setContacts(prev => prev.filter(c => String(c.id) !== String(contactId)));
-    setTotalContactsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
-  }, []);
-
-  const handleOptimisticCompanyDeleted = useCallback((companyId) => {
-    if (!companyId) return;
-    recentCompaniesRef.current.delete(String(companyId));
-    setCompanies(prev => prev.filter(c => String(c.id) !== String(companyId)));
-    setTotalCompaniesCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
-  }, []);
-
-  const handleOptimisticDealDeleted = useCallback((dealId) => {
-    if (!dealId) return;
-    recentDealsRef.current.delete(String(dealId));
-    setDeals(prev => prev.filter(d => String(d.id) !== String(dealId)));
-    setTotalDealsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
-  }, []);
-
   const loadErrorLogs = useCallback(async () => {
     if (!can('view', 'logs')) {
       setErrorLogs([]);
@@ -379,6 +307,82 @@ function AdminDashboardContent() {
       console.error('Failed to clear activity logs:', err);
     }
   }, [getAuthHeaders]);
+
+  const prependUniqueRecord = (list, item) => {
+    if (!item || !item.id) return list;
+    const idStr = String(item.id);
+    return [item, ...list.filter(existing => String(existing.id) !== idStr)];
+  };
+
+  // Instant optimistic UI insert + deferred HubSpot search index reconciliation
+  const handleOptimisticContactCreated = useCallback((newContact) => {
+    if (newContact && newContact.id) {
+      recentContactsRef.current.set(String(newContact.id), {
+        item: newContact,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
+      setContacts(prev => prependUniqueRecord(prev, newContact));
+      setTotalContactsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    loadActivityLogs();
+    setTimeout(() => {
+      loadContacts(false);
+      loadActivityLogs();
+    }, 3500);
+  }, [loadContacts, loadActivityLogs]);
+
+  const handleOptimisticCompanyCreated = useCallback((newCompany) => {
+    if (newCompany && newCompany.id) {
+      recentCompaniesRef.current.set(String(newCompany.id), {
+        item: newCompany,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
+      setCompanies(prev => prependUniqueRecord(prev, newCompany));
+      setTotalCompaniesCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    loadActivityLogs();
+    setTimeout(() => {
+      loadCompanies(true);
+      loadActivityLogs();
+    }, 3500);
+  }, [loadCompanies, loadActivityLogs]);
+
+  const handleOptimisticDealCreated = useCallback((newDeal) => {
+    if (newDeal && newDeal.id) {
+      recentDealsRef.current.set(String(newDeal.id), {
+        item: newDeal,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
+      setDeals(prev => prependUniqueRecord(prev, newDeal));
+      setTotalDealsCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    loadActivityLogs();
+    setTimeout(() => {
+      loadDeals(true);
+      loadActivityLogs();
+    }, 3500);
+  }, [loadDeals, loadActivityLogs]);
+
+  const handleOptimisticContactDeleted = useCallback((contactId) => {
+    if (!contactId) return;
+    recentContactsRef.current.delete(String(contactId));
+    setContacts(prev => prev.filter(c => String(c.id) !== String(contactId)));
+    setTotalContactsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
+
+  const handleOptimisticCompanyDeleted = useCallback((companyId) => {
+    if (!companyId) return;
+    recentCompaniesRef.current.delete(String(companyId));
+    setCompanies(prev => prev.filter(c => String(c.id) !== String(companyId)));
+    setTotalCompaniesCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
+
+  const handleOptimisticDealDeleted = useCallback((dealId) => {
+    if (!dealId) return;
+    recentDealsRef.current.delete(String(dealId));
+    setDeals(prev => prev.filter(d => String(d.id) !== String(dealId)));
+    setTotalDealsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
 
   const triggerAutoRetry = useCallback(async () => {
     if (!can('view', 'retry')) return;
