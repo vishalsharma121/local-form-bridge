@@ -116,7 +116,7 @@ export default function DealsView({
         const [ownersRes, propsRes, usersRes] = await Promise.allSettled([
           fetch('/api/hubspot-owners', { headers: getAuthHeaders() }),
           fetch('/api/hubspot-properties', { headers: getAuthHeaders() }),
-          isSuperAdmin ? fetch('/api/users', { headers: getAuthHeaders() }) : Promise.reject()
+          fetch(isSuperAdmin ? '/api/users' : '/api/users?scope=directory', { headers: getAuthHeaders() })
         ]);
 
         if (isMounted && ownersRes.status === 'fulfilled' && ownersRes.value.ok) {
@@ -1097,6 +1097,7 @@ export default function DealsView({
       hubspot_owner_id: '',
       assigned_user_id: currentUserId ? String(currentUserId) : '',
       assigned_user_ids: currentUserId ? [currentUserId] : [],
+      deal_lead_source: [],
       dealtype: '',
       hs_priority: '',
       contactId: '',
@@ -1124,11 +1125,15 @@ export default function DealsView({
   const handleOpenCreateModal = () => {
     const targetPipeline = defaultUpworkPipeline;
     const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
+    const matchingOwner = user?.email
+      ? owners.find(o => (o.email || '').toLowerCase().trim() === user.email.toLowerCase().trim())
+      : null;
 
     setNewDealData(prev => ({
       ...prev,
       pipeline: (prev.pipeline && prev.pipeline !== 'default') ? prev.pipeline : (targetPipeline?.id || '2741596885'),
       dealstage: (prev.pipeline && prev.pipeline !== 'default') ? prev.dealstage : targetStage,
+      hubspot_owner_id: prev.hubspot_owner_id || (matchingOwner ? String(matchingOwner.id) : ''),
       assigned_user_id: (prev.assigned_user_ids && prev.assigned_user_ids.length > 0)
         ? String(prev.assigned_user_ids[0])
         : (currentUserId ? String(currentUserId) : ''),
@@ -1405,6 +1410,84 @@ export default function DealsView({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const sortedTeamMembers = useMemo(() => {
+    const list = [...teamMembers];
+    // Keep current user first so team members immediately see themselves pre-assigned
+    if (currentUserId) {
+      list.sort((a, b) => {
+        if (Number(a.id) === currentUserId) return -1;
+        if (Number(b.id) === currentUserId) return 1;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+    }
+    return list;
+  }, [teamMembers, currentUserId]);
+
+  const renderHandlerSelector = (selectedIds = [], onUpdateIds, helperText = null) => {
+    const normalizedIds = (selectedIds || []).map(Number).filter(Boolean);
+    const displayMembers = sortedTeamMembers.length > 0
+      ? sortedTeamMembers
+      : (currentUserId && user?.name ? [{ id: currentUserId, name: user.name, email: user.email || '' }] : []);
+
+    return (
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="block text-xs font-bold text-slate-800">
+            Deal Handled By (Assign Sales Team Members)
+          </label>
+          <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+            {normalizedIds.length} selected
+          </span>
+        </div>
+        {helperText && (
+          <p className="text-[11px] text-slate-500 mb-1.5">{helperText}</p>
+        )}
+        <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50/80 border border-slate-200 rounded-xl max-h-40 overflow-y-auto">
+          {displayMembers.length === 0 ? (
+            <div className="text-xs text-slate-400 italic py-1 px-1">No active team members</div>
+          ) : (
+            displayMembers.map((m) => {
+              const mId = Number(m.id);
+              const isSelf = Boolean(currentUserId && mId === currentUserId);
+              const isChecked = normalizedIds.includes(mId);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    let next = isChecked
+                      ? normalizedIds.filter(id => id !== mId)
+                      : [...normalizedIds, mId];
+                    // Ensure non-admins don't leave a self-created deal completely unassigned
+                    if (!isSuperAdmin && currentUserId && next.length === 0) {
+                      next = [currentUserId];
+                    }
+                    onUpdateIds(next);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                    isChecked
+                      ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:bg-purple-50/40'
+                  }`}
+                >
+                  {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                  <span>{m.name}</span>
+                  {isSelf && (
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
+                      isChecked ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-700'
+                    }`}>
+                      You
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -2247,52 +2330,17 @@ export default function DealsView({
                     </div>
                   </div>
 
-                  {/* 6b. Deal Handled By (Admins - Multi-Select) */}
-                  {isSuperAdmin && (
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="block text-xs font-bold text-slate-800">
-                          Deal Handled By (Assign Sales Team Members)
-                        </label>
-                        <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                          {(newDealData.assigned_user_ids || []).length} selected
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50/80 border border-slate-200 rounded-xl max-h-40 overflow-y-auto">
-                        {teamMembers.length === 0 ? (
-                          <div className="text-xs text-slate-400 italic py-1 px-1">No active team members</div>
-                        ) : (
-                          teamMembers.map((m) => {
-                            const isChecked = (newDealData.assigned_user_ids || []).includes(Number(m.id));
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => {
-                                  const current = newDealData.assigned_user_ids || [];
-                                  const next = isChecked
-                                    ? current.filter(id => id !== Number(m.id))
-                                    : [...current, Number(m.id)];
-                                  setNewDealData({
-                                    ...newDealData,
-                                    assigned_user_ids: next,
-                                    assigned_user_id: next[0] || ''
-                                  });
-                                }}
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                                  isChecked
-                                    ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
-                                    : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:bg-purple-50/40'
-                                }`}
-                              >
-                                {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                                <span>{m.name}</span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
+                  {/* 6b. Deal Handled By (Creator pre-assigned + Multi-Select Co-Handlers) */}
+                  {renderHandlerSelector(
+                    newDealData.assigned_user_ids,
+                    (next) => setNewDealData(prev => ({
+                      ...prev,
+                      assigned_user_ids: next,
+                      assigned_user_id: next[0] ? String(next[0]) : ''
+                    })),
+                    !isSuperAdmin
+                      ? 'You are assigned by default. Click any team member below to add them as a co-handler.'
+                      : null
                   )}
 
                   {/* 6c. HubSpot Lead Source (Multiple Checkboxes) */}
@@ -3071,51 +3119,13 @@ export default function DealsView({
                   </div>
                 </div>
 
-                {isSuperAdmin && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-xs font-bold text-slate-800">
-                        Deal Handled By (Assigned Sales Team Members)
-                      </label>
-                      <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                        {(editDealData.assigned_user_ids || []).length} selected
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50/80 border border-slate-200 rounded-xl max-h-40 overflow-y-auto">
-                      {teamMembers.length === 0 ? (
-                        <div className="text-xs text-slate-400 italic py-1 px-1">No active team members</div>
-                      ) : (
-                        teamMembers.map((m) => {
-                          const isChecked = (editDealData.assigned_user_ids || []).includes(Number(m.id));
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => {
-                                const current = editDealData.assigned_user_ids || [];
-                                const next = isChecked
-                                  ? current.filter(id => id !== Number(m.id))
-                                  : [...current, Number(m.id)];
-                                setEditDealData({
-                                  ...editDealData,
-                                  assigned_user_ids: next,
-                                  assigned_user_id: next[0] || ''
-                                });
-                              }}
-                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                                isChecked
-                                  ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:bg-purple-50/40'
-                              }`}
-                            >
-                              {isChecked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                              <span>{m.name}</span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
+                {renderHandlerSelector(
+                  editDealData.assigned_user_ids,
+                  (next) => setEditDealData(prev => ({
+                    ...prev,
+                    assigned_user_ids: next,
+                    assigned_user_id: next[0] ? String(next[0]) : ''
+                  }))
                 )}
 
                 <div className="pt-2 flex items-center justify-end gap-2">

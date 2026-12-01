@@ -21,6 +21,26 @@ export default async function handler(req, res) {
 
     const { user } = auth;
 
+    // Safe read-only team member directory for authenticated users (e.g. assigning deal co-handlers)
+    if (req.method === 'GET' && req.query?.scope === 'directory') {
+        try {
+            const users = await listUsers();
+            const directory = (users || [])
+                .filter(u => u.is_active)
+                .map(u => ({
+                    id: u.id,
+                    name: u.name,
+                    email: u.email,
+                    role: u.role,
+                    is_active: Boolean(u.is_active)
+                }));
+            return res.status(200).json({ users: directory });
+        } catch (err) {
+            console.error('🔥 [API/Users] Failed to fetch team directory:', err);
+            return res.status(500).json({ error: 'Failed to fetch team members.' });
+        }
+    }
+
     // Only super_admin can manage team members
     if (!can(user.role, 'manageUsers')) {
         return res.status(403).json({ error: 'Access denied. Only Admins can manage team members.' });
