@@ -704,20 +704,26 @@ export default function DealsView({
       }
 
       // Optimistic in-memory deal update
+      const updatedFields = {
+        ...editDealData,
+        hubspot_lead_source: Array.isArray(editDealData.deal_lead_source)
+          ? editDealData.deal_lead_source.join(';')
+          : (editDealData.deal_lead_source || ''),
+        ...(isSuperAdmin ? {
+          assigned_user_ids: assignedIds,
+          assigned_user_id: assignedIds[0] || null,
+          assigned_to: assignedNames || null,
+          assigned_handlers: assignedMembers.map(m => ({ id: m.id, name: m.name, email: m.email }))
+        } : {})
+      };
+
       if (typeof setDeals === 'function') {
-        setDeals(prev => (prev || []).map(item => {
-          if (item.id === editingDeal.id) {
-            return {
-              ...item,
-              ...editDealData,
-              assigned_user_ids: assignedIds,
-              assigned_user_id: assignedIds[0] || null,
-              assigned_to: assignedNames || null,
-              assigned_handlers: assignedMembers.map(m => ({ id: m.id, name: m.name, email: m.email }))
-            };
-          }
-          return item;
-        }));
+        setDeals(prev => (prev || []).map(item => (
+          item.id === editingDeal.id ? { ...item, ...updatedFields } : item
+        )));
+      }
+      if (selectedDeal && selectedDeal.id === editingDeal.id) {
+        setSelectedDeal(prev => (prev ? { ...prev, ...updatedFields } : prev));
       }
 
       setActionSuccess('Deal updated successfully in HubSpot CRM!');
@@ -1621,9 +1627,9 @@ export default function DealsView({
             </select>
           </div>
 
-          {/* Source Filter (Authentic Sync Sources with Live Counts) */}
+          {/* Sync Origin Filter (Bridge Portal, HubSpot Direct, etc.) */}
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-            <Tag className="w-3.5 h-3.5 text-slate-400" />
+            <Globe className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={selectedSourceFilter}
               onChange={(e) => {
@@ -1632,7 +1638,7 @@ export default function DealsView({
               }}
               className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer"
             >
-              <option value="ALL">All Sources ({deals.length})</option>
+              <option value="ALL">All Sync Origins ({deals.length})</option>
               {availableSourcesList.map(s => (
                 <option key={s.value} value={s.value}>
                   {s.label} ({s.count})
@@ -1641,10 +1647,10 @@ export default function DealsView({
             </select>
           </div>
 
-          {/* Lead Source Filter (HubSpot Channel: Upwork, Wix, Contra, etc.) */}
+          {/* Lead Source Filter (HubSpot Acquisition Channel: Upwork, Wix, Dribble, etc.) */}
           {availableLeadSourcesList.length > 0 && (
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
-              <Globe className="w-3.5 h-3.5 text-slate-400" />
+              <Tag className="w-3.5 h-3.5 text-slate-400" />
               <select
                 value={leadSourceFilter}
                 onChange={(e) => {
@@ -1653,7 +1659,7 @@ export default function DealsView({
                 }}
                 className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer"
               >
-                <option value="ALL">All Channels</option>
+                <option value="ALL">All Lead Sources</option>
                 {availableLeadSourcesList.map(ls => (
                   <option key={ls.value} value={ls.value}>
                     {ls.label} ({ls.count})
@@ -1727,7 +1733,7 @@ export default function DealsView({
             )}
             {selectedSourceFilter !== 'ALL' && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[11px] shadow-2xs">
-                <span>Source: {selectedSourceFilter}</span>
+                <span>Sync Origin: {selectedSourceFilter}</span>
                 <button type="button" onClick={() => setSelectedSourceFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
                   <X className="w-3 h-3" />
                 </button>
@@ -1735,7 +1741,7 @@ export default function DealsView({
             )}
             {leadSourceFilter !== 'ALL' && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px] shadow-2xs">
-                <span>Channel: {leadSourceFilter}</span>
+                <span>Lead Source: {leadSourceFilter}</span>
                 <button type="button" onClick={() => setLeadSourceFilter('ALL')} className="hover:text-rose-600 cursor-pointer">
                   <X className="w-3 h-3" />
                 </button>
@@ -1909,7 +1915,8 @@ export default function DealsView({
                     <th className="px-4 py-3 font-extrabold">Pipeline</th>
                     <th className="px-4 py-3 font-extrabold">Deal Stage</th>
                     <th className="px-4 py-3 font-extrabold">Amount</th>
-                    <th className="px-4 py-3 font-extrabold">Source</th>
+                    <th className="px-4 py-3 font-extrabold">Lead Source</th>
+                    <th className="px-4 py-3 font-extrabold">Sync Origin</th>
                     <th className="px-4 py-3 font-extrabold">Created By</th>
                     <th className="px-4 py-3 font-extrabold">Created Date</th>
                     <th className="px-4 py-3 font-extrabold text-right">Actions</th>
@@ -2079,6 +2086,26 @@ export default function DealsView({
 
                       <td className="px-4 py-3.5 font-extrabold text-emerald-600 font-mono text-xs sm:text-sm">
                         ${Number(d.amount || 0).toLocaleString()}
+                      </td>
+
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {(() => {
+                          const lsList = d.hubspot_lead_source
+                            ? String(d.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean)
+                            : [];
+                          if (lsList.length === 0) {
+                            return <span className="text-slate-300 font-semibold">—</span>;
+                          }
+                          return (
+                            <span
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs"
+                              title={lsList.join(', ')}
+                            >
+                              <Tag className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <span>{lsList[0]}{lsList.length > 1 ? ` +${lsList.length - 1}` : ''}</span>
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -2384,9 +2411,14 @@ export default function DealsView({
 
                   {/* 6c. HubSpot Lead Source (Multiple Checkboxes) */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                      Lead Source
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Lead Source
+                      </label>
+                      <span className="text-[10px] font-semibold text-slate-400">
+                        Acquisition Channel
+                      </span>
+                    </div>
                     <div className="flex flex-wrap gap-1.5 p-2.5 bg-slate-50/80 border border-slate-200 rounded-xl">
                       {dealLeadSources.map((src) => {
                         const isChecked = (newDealData.deal_lead_source || []).includes(src.value);
@@ -3122,9 +3154,14 @@ export default function DealsView({
 
                 {/* HubSpot Lead Source (Multiple Checkboxes) */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                    Lead Source
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Lead Source
+                    </label>
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      Acquisition Channel
+                    </span>
+                  </div>
                   <div className="flex flex-wrap gap-1.5 p-2.5 bg-slate-50/80 border border-slate-200 rounded-xl">
                     {dealLeadSources.map((src) => {
                       const isChecked = (editDealData.deal_lead_source || []).includes(src.value);
@@ -3393,12 +3430,12 @@ export default function DealsView({
                   </div>
                 </div>
 
-                {/* Lead Source & Created By */}
+                {/* Sync Origin & Created By */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Tag className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Lead Source</span>
+                      <Globe className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Sync Origin</span>
                     </div>
                     <div>
                       {getSourceBadge(selectedDeal.lead_source, selectedDeal.created_by)}
@@ -3407,12 +3444,39 @@ export default function DealsView({
 
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
                     <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Globe className="w-3.5 h-3.5 text-indigo-500" />
+                      <User className="w-3.5 h-3.5 text-indigo-500" />
                       <span>Created By / Ingestion</span>
                     </div>
                     <div>
                       {getCreatorBadge(selectedDeal.created_by)}
                     </div>
+                  </div>
+                </div>
+
+                {/* HubSpot Lead Source (Acquisition Channel) */}
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Lead Source</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(() => {
+                      const lsList = selectedDeal.hubspot_lead_source
+                        ? String(selectedDeal.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean)
+                        : [];
+                      if (lsList.length === 0) {
+                        return <span className="text-xs font-semibold text-slate-400">—</span>;
+                      }
+                      return lsList.map(ls => (
+                        <span
+                          key={ls}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs"
+                        >
+                          <Check className="w-3 h-3 text-emerald-600" />
+                          <span>{ls}</span>
+                        </span>
+                      ));
+                    })()}
                   </div>
                 </div>
 
