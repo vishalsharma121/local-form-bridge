@@ -36,6 +36,7 @@ import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatTime } from '../../utils/dateFilterUtils';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
+import SearchableDropdown from '../common/SearchableDropdown';
 
 const CONTACT_TABLE_COLUMNS = [
   { id: 'contact', label: 'Contact Name', defaultVisible: true, pinned: true, description: 'Full name and job title' },
@@ -49,6 +50,12 @@ const CONTACT_TABLE_COLUMNS = [
   { id: 'lifecyclestage', label: 'Lifecycle Stage', defaultVisible: false, description: 'Standalone HubSpot lifecycle stage' },
   { id: 'hs_lead_status', label: 'Lead Status', defaultVisible: false, description: 'Standalone HubSpot lead status' },
   { id: 'hubspot_owner_id', label: 'Contact Owner', defaultVisible: false, description: 'Assigned HubSpot owner' },
+  { id: 'old_contact_owner', label: 'Second Contact Owner', defaultVisible: false, description: 'Secondary assigned contact owner(s)' },
+  { id: 'technology', label: 'Technology', defaultVisible: false, description: 'HubSpot Technology multi-select field' },
+  { id: 'leadsource', label: 'Leadsource', defaultVisible: false, description: 'HubSpot contact Leadsource' },
+  { id: 'service_interested_in', label: 'Service Interested In', defaultVisible: false, description: 'Requested services multi-select' },
+  { id: 'wix_market_place_service', label: 'Wix Market Place Service', defaultVisible: false, description: 'Wix Marketplace service detail' },
+  { id: 'select_country', label: 'Select Country', defaultVisible: false, description: 'HubSpot Select Country field' },
   { id: 'createdate', label: 'Created Date', defaultVisible: false, description: 'Contact creation date & time' }
 ];
 
@@ -386,9 +393,33 @@ export default function ContactsView({
     { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
   ]);
 
-  // Dynamic Lifecycle Stages and Lead Statuses fetched directly from HubSpot Contact Property definitions
+  // Dynamic Lifecycle Stages, Lead Statuses, and Contact Properties fetched directly from HubSpot
   const [lifecycleStages, setLifecycleStages] = useState(LIFECYCLE_STAGES);
   const [leadStatusOptions, setLeadStatusOptions] = useState(LEAD_STATUS_OPTIONS);
+  const [secondContactOwnerOptions, setSecondContactOwnerOptions] = useState([]);
+  const [technologyOptions, setTechnologyOptions] = useState([]);
+  const [contactLeadSourceOptions, setContactLeadSourceOptions] = useState([]);
+  const [serviceInterestedOptions, setServiceInterestedOptions] = useState([]);
+  const [countryOptions, setCountryOptions] = useState([]);
+
+  const ownerDropdownOptions = useMemo(
+    () => owners.map(o => ({ value: String(o.id), label: o.name, sublabel: o.email || '' })),
+    [owners]
+  );
+
+  const parseMultiSelect = (val) => {
+    if (Array.isArray(val)) return val.map(String).filter(Boolean);
+    if (!val) return [];
+    return String(val).split(';').map(s => s.trim()).filter(Boolean);
+  };
+
+  const formatMultiSelectLabels = (val, optionsList = []) => {
+    const items = parseMultiSelect(val);
+    if (items.length === 0) return '—';
+    return items
+      .map(item => optionsList.find(o => String(o.value) === item)?.label || item)
+      .join(', ');
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -408,7 +439,9 @@ export default function ContactsView({
               data.owners[0];
             if (preferredOwner) {
               setNewContactData(prev => {
-                const isCurrentValid = data.owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                const isCurrentValid =
+                  prev.hubspot_owner_id === '__NONE__' ||
+                  data.owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
                 return isCurrentValid ? prev : { ...prev, hubspot_owner_id: String(preferredOwner.id) };
               });
             }
@@ -422,6 +455,21 @@ export default function ContactsView({
           }
           if (Array.isArray(propData.leadStatuses) && propData.leadStatuses.length > 0) {
             setLeadStatusOptions(propData.leadStatuses);
+          }
+          if (Array.isArray(propData.secondContactOwners)) {
+            setSecondContactOwnerOptions(propData.secondContactOwners);
+          }
+          if (Array.isArray(propData.technologies)) {
+            setTechnologyOptions(propData.technologies);
+          }
+          if (Array.isArray(propData.contactLeadSources)) {
+            setContactLeadSourceOptions(propData.contactLeadSources);
+          }
+          if (Array.isArray(propData.servicesInterestedIn)) {
+            setServiceInterestedOptions(propData.servicesInterestedIn);
+          }
+          if (Array.isArray(propData.countries)) {
+            setCountryOptions(propData.countries);
           }
         }
       } catch {
@@ -473,8 +521,14 @@ export default function ContactsView({
     phone: '', 
     jobtitle: '', 
     hubspot_owner_id: '', 
+    old_contact_owner: [],
+    technology: [],
+    leadsource: '',
+    service_interested_in: [],
     lifecyclestage: 'lead', 
-    hs_lead_status: '' 
+    wix_market_place_service: '',
+    hs_lead_status: '',
+    select_country: ''
   });
   const [deletingContact, setDeletingContact] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -492,10 +546,16 @@ export default function ContactsView({
     firstname: '',
     lastname: '',
     hubspot_owner_id: defaultValidOwnerId,
+    old_contact_owner: [],
+    technology: [],
+    leadsource: '',
     jobtitle: '',
     phone: '',
+    service_interested_in: [],
     lifecyclestage: 'lead',
+    wix_market_place_service: '',
     hs_lead_status: '',
+    select_country: '',
     companyId: '',
     companyName: '',
     companyDomain: '',
@@ -778,8 +838,14 @@ export default function ContactsView({
         phone: newContactData.phone.trim(),
         jobtitle: newContactData.jobtitle.trim(),
         hubspot_owner_id: newContactData.hubspot_owner_id,
+        old_contact_owner: newContactData.old_contact_owner,
+        technology: newContactData.technology,
+        leadsource: newContactData.leadsource,
+        service_interested_in: newContactData.service_interested_in,
         lifecyclestage: newContactData.lifecyclestage,
+        wix_market_place_service: newContactData.wix_market_place_service.trim(),
         hs_lead_status: newContactData.hs_lead_status,
+        select_country: newContactData.select_country,
         leadSource: 'Admin Dashboard',
         ...(newContactData.companyId ? { companyId: newContactData.companyId } : {}),
         ...(newContactData.companyName ? { companyName: newContactData.companyName.trim() } : {}),
@@ -860,9 +926,15 @@ export default function ContactsView({
       email: c.email || '',
       phone: c.phone || '',
       jobtitle: c.jobtitle || '',
-      hubspot_owner_id: c.hubspot_owner_id || '',
+      hubspot_owner_id: c.hubspot_owner_id || '__NONE__',
+      old_contact_owner: parseMultiSelect(c.old_contact_owner),
+      technology: parseMultiSelect(c.technology),
+      leadsource: c.leadsource || '',
+      service_interested_in: parseMultiSelect(c.service_interested_in),
       lifecyclestage: c.lifecyclestage || 'lead',
-      hs_lead_status: c.hs_lead_status || ''
+      wix_market_place_service: c.wix_market_place_service || '',
+      hs_lead_status: c.hs_lead_status || '',
+      select_country: c.select_country || ''
     });
     setActionError('');
     setActionSuccess('');
@@ -902,8 +974,14 @@ export default function ContactsView({
           phone: editForm.phone.trim(),
           jobtitle: editForm.jobtitle.trim(),
           hubspot_owner_id: editForm.hubspot_owner_id,
+          old_contact_owner: editForm.old_contact_owner,
+          technology: editForm.technology,
+          leadsource: editForm.leadsource,
+          service_interested_in: editForm.service_interested_in,
           lifecyclestage: editForm.lifecyclestage,
-          hs_lead_status: editForm.hs_lead_status
+          wix_market_place_service: editForm.wix_market_place_service.trim(),
+          hs_lead_status: editForm.hs_lead_status,
+          select_country: editForm.select_country
         })
       });
 
@@ -1155,10 +1233,175 @@ export default function ContactsView({
   };
 
   const getOwnerName = (ownerId) => {
-    if (!ownerId) return 'Hub Dev';
+    if (!ownerId || ownerId === '__NONE__') return 'No owner';
     const found = owners.find(o => String(o.id) === String(ownerId));
     return found ? found.name : `Owner #${ownerId}`;
   };
+
+  /**
+   * Renders the shared HubSpot Contact properties block for both Create and Edit modals.
+   */
+  const renderHubSpotContactFields = (formState, setFormState) => (
+    <div className="space-y-4">
+      {/* Contact Owner */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+          <span>Contact owner</span>
+          <span className="text-[10px] text-slate-400 font-normal">HubSpot CRM</span>
+        </label>
+        <SearchableDropdown
+          options={ownerDropdownOptions}
+          value={formState.hubspot_owner_id}
+          onChange={(val) => setFormState(prev => ({ ...prev, hubspot_owner_id: val }))}
+          emptyOption={{ value: '__NONE__', label: 'No owner' }}
+          placeholder="Select contact owner"
+        />
+      </div>
+
+      {/* Second Contact Owner (Multi-select) */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-slate-800 block">
+          Second contact owner
+        </label>
+        <SearchableDropdown
+          multiple
+          options={secondContactOwnerOptions}
+          value={formState.old_contact_owner}
+          onChange={(val) => setFormState(prev => ({ ...prev, old_contact_owner: val }))}
+          placeholder="Select second contact owner(s)"
+        />
+      </div>
+
+      {/* Technology (Multi-select) */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-slate-800 block">
+          Technology
+        </label>
+        <SearchableDropdown
+          multiple
+          options={technologyOptions}
+          value={formState.technology}
+          onChange={(val) => setFormState(prev => ({ ...prev, technology: val }))}
+          placeholder="Select technology stack"
+        />
+      </div>
+
+      {/* Leadsource & Phone Number */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Leadsource
+          </label>
+          <SearchableDropdown
+            options={contactLeadSourceOptions}
+            value={formState.leadsource}
+            onChange={(val) => setFormState(prev => ({ ...prev, leadsource: val }))}
+            emptyOption={{ value: '', label: '-- None --' }}
+            placeholder="Select leadsource"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Phone number
+          </label>
+          <input
+            type="tel"
+            placeholder="e.g. +1 (555) 000-0000"
+            value={formState.phone}
+            onChange={(e) => setFormState(prev => ({ ...prev, phone: sanitizePhoneInput(e.target.value) }))}
+            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+          />
+        </div>
+      </div>
+
+      {/* Service Interested In (Multi-select) */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-slate-800 block">
+          Service Interested In
+        </label>
+        <SearchableDropdown
+          multiple
+          options={serviceInterestedOptions}
+          value={formState.service_interested_in}
+          onChange={(val) => setFormState(prev => ({ ...prev, service_interested_in: val }))}
+          placeholder="Select services interested in"
+        />
+      </div>
+
+      {/* Lifecycle Stage & Lead Status */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Lifecycle stage
+          </label>
+          <SearchableDropdown
+            options={lifecycleStages}
+            value={formState.lifecyclestage}
+            onChange={(val) => setFormState(prev => ({ ...prev, lifecyclestage: val }))}
+            emptyOption={{ value: '', label: 'Select a stage' }}
+            placeholder="Select a stage"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Lead status
+          </label>
+          <SearchableDropdown
+            options={leadStatusOptions}
+            value={formState.hs_lead_status}
+            onChange={(val) => setFormState(prev => ({ ...prev, hs_lead_status: val }))}
+            emptyOption={{ value: '', label: '-- Select Lead Status --' }}
+            placeholder="Select lead status"
+          />
+        </div>
+      </div>
+
+      {/* Wix Market Place Service & Select Country */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Wix Market Place Service
+          </label>
+          <input
+            type="text"
+            placeholder="Enter service details"
+            value={formState.wix_market_place_service}
+            onChange={(e) => setFormState(prev => ({ ...prev, wix_market_place_service: e.target.value }))}
+            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 block">
+            Select Country
+          </label>
+          <SearchableDropdown
+            options={countryOptions}
+            value={formState.select_country}
+            onChange={(val) => setFormState(prev => ({ ...prev, select_country: val }))}
+            emptyOption={{ value: '', label: '-- Select Country --' }}
+            placeholder="Select country"
+          />
+        </div>
+      </div>
+
+      {/* Job Title */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-slate-800 block">
+          Job title
+        </label>
+        <input
+          type="text"
+          placeholder="e.g. Project Lead"
+          value={formState.jobtitle}
+          onChange={(e) => setFormState(prev => ({ ...prev, jobtitle: e.target.value }))}
+          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+        />
+      </div>
+    </div>
+  );
 
   const detailAssociatedCompany = useMemo(() => {
     if (!selectedContact) return null;
@@ -1231,7 +1474,9 @@ export default function ContactsView({
                   setCreateErrorMsg('');
                   setCreateSuccessMsg('');
                   setNewContactData(prev => {
-                    const isCurrentValid = owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                    const isCurrentValid =
+                      prev.hubspot_owner_id === '__NONE__' ||
+                      owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
                     return isCurrentValid ? prev : { ...prev, hubspot_owner_id: defaultValidOwnerId };
                   });
                   setShowCreateContactModal(true);
@@ -1662,6 +1907,48 @@ export default function ContactsView({
                               {getOwnerName(c.hubspot_owner_id)}
                             </td>
                           );
+                        case 'old_contact_owner':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              <span className="truncate max-w-[180px] block">
+                                {formatMultiSelectLabels(c.old_contact_owner, secondContactOwnerOptions)}
+                              </span>
+                            </td>
+                          );
+                        case 'technology':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              <span className="truncate max-w-[180px] block">
+                                {formatMultiSelectLabels(c.technology, technologyOptions)}
+                              </span>
+                            </td>
+                          );
+                        case 'leadsource':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {c.leadsource || '—'}
+                            </td>
+                          );
+                        case 'service_interested_in':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              <span className="truncate max-w-[180px] block">
+                                {formatMultiSelectLabels(c.service_interested_in, serviceInterestedOptions)}
+                              </span>
+                            </td>
+                          );
+                        case 'wix_market_place_service':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              <span className="truncate max-w-[160px] block">{c.wix_market_place_service || '—'}</span>
+                            </td>
+                          );
+                        case 'select_country':
+                          return (
+                            <td key={colId} className="px-4 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {c.select_country || '—'}
+                            </td>
+                          );
                         case 'createdate':
                           return (
                             <td key={colId} className="px-4 py-3 text-slate-500 text-xs font-medium whitespace-nowrap">
@@ -1922,6 +2209,68 @@ export default function ContactsView({
                 </div>
               </div>
 
+              {/* Extended HubSpot CRM Properties */}
+              {(selectedContact.old_contact_owner ||
+                selectedContact.technology ||
+                selectedContact.leadsource ||
+                selectedContact.service_interested_in ||
+                selectedContact.wix_market_place_service ||
+                selectedContact.select_country ||
+                selectedContact.hs_marketable_status) && (
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {selectedContact.old_contact_owner && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Second Contact Owner</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">
+                        {formatMultiSelectLabels(selectedContact.old_contact_owner, secondContactOwnerOptions)}
+                      </div>
+                    </div>
+                  )}
+                  {selectedContact.technology && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Technology</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">
+                        {formatMultiSelectLabels(selectedContact.technology, technologyOptions)}
+                      </div>
+                    </div>
+                  )}
+                  {selectedContact.leadsource && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Leadsource</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.leadsource}</div>
+                    </div>
+                  )}
+                  {selectedContact.service_interested_in && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Service Interested In</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">
+                        {formatMultiSelectLabels(selectedContact.service_interested_in, serviceInterestedOptions)}
+                      </div>
+                    </div>
+                  )}
+                  {selectedContact.wix_market_place_service && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Wix Market Place Service</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.wix_market_place_service}</div>
+                    </div>
+                  )}
+                  {selectedContact.select_country && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Select Country</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.select_country}</div>
+                    </div>
+                  )}
+                  {selectedContact.hs_marketable_status && (
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Marketing Contact Status</div>
+                      <div className="font-bold text-xs text-slate-800 mt-0.5">
+                        {String(selectedContact.hs_marketable_status) === 'true' ? 'Marketing contact' : 'Non-marketing contact'}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Associated Company Card */}
               {detailAssociatedCompany && (
                 <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-slate-50 border border-blue-200 space-y-1.5">
@@ -2130,92 +2479,8 @@ export default function ContactsView({
                   </div>
                 </div>
 
-                {/* Owner & Job Title */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
-                      Contact Owner
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={editForm.hubspot_owner_id}
-                        onChange={(e) => setEditForm({ ...editForm, hubspot_owner_id: e.target.value })}
-                        className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all font-semibold cursor-pointer"
-                      >
-                        {owners.map(o => (
-                          <option key={o.id} value={o.id}>{o.name}</option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
-                      Job Title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Director of Operations"
-                      value={editForm.jobtitle}
-                      onChange={(e) => setEditForm({ ...editForm, jobtitle: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all"
-                    />
-                  </div>
-                </div>
-
-                {/* Phone Number & Lifecycle Stage */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
-                      Phone Number
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="e.g. +1 (555) 000-0000"
-                      value={editForm.phone}
-                      onChange={(e) => setEditForm({ ...editForm, phone: sanitizePhoneInput(e.target.value) })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
-                      Lifecycle Stage
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={editForm.lifecyclestage}
-                        onChange={(e) => setEditForm({ ...editForm, lifecyclestage: e.target.value })}
-                        className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all font-semibold cursor-pointer"
-                      >
-                        {lifecycleStages.map(s => (
-                          <option key={s.value} value={s.value}>{s.label}</option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Lead Status */}
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
-                    Lead Status
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={editForm.hs_lead_status}
-                      onChange={(e) => setEditForm({ ...editForm, hs_lead_status: e.target.value })}
-                      className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all font-semibold cursor-pointer"
-                    >
-                      {leadStatusOptions.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
-                </div>
+                {/* Dynamic HubSpot Contact Fields */}
+                {renderHubSpotContactFields(editForm, setEditForm)}
 
                 <div className="pt-2 flex items-center justify-end gap-2">
                   <button
@@ -2477,93 +2742,8 @@ export default function ContactsView({
                         : 'opacity-100'
                     }`}>
 
-                {/* Contact Owner & Job Title */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-slate-600 flex items-center justify-between">
-                      <span>Contact owner</span>
-                      <span className="text-[10px] text-slate-400 font-normal">HubSpot CRM</span>
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={newContactData.hubspot_owner_id}
-                        onChange={(e) => setNewContactData({ ...newContactData, hubspot_owner_id: e.target.value })}
-                        className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner font-semibold cursor-pointer"
-                      >
-                        {owners.map(o => (
-                          <option key={o.id} value={o.id}>{o.name}</option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-slate-600">
-                      Job title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Project Lead"
-                      value={newContactData.jobtitle}
-                      onChange={(e) => setNewContactData({ ...newContactData, jobtitle: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
-                    />
-                  </div>
-                </div>
-
-                {/* Phone Number & Lifecycle Stage */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-slate-600">
-                      Phone number
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="e.g. +1 (555) 000-0000"
-                      value={newContactData.phone}
-                      onChange={(e) => setNewContactData({ ...newContactData, phone: sanitizePhoneInput(e.target.value) })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase text-slate-600">
-                      Lifecycle stage
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={newContactData.lifecyclestage}
-                        onChange={(e) => setNewContactData({ ...newContactData, lifecyclestage: e.target.value })}
-                        className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner font-semibold cursor-pointer"
-                      >
-                        {lifecycleStages.map(s => (
-                          <option key={s.value} value={s.value}>{s.label}</option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Lead status (Full width row, matching HubSpot drawer) */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase text-slate-600">
-                    Lead status
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={newContactData.hs_lead_status}
-                      onChange={(e) => setNewContactData({ ...newContactData, hs_lead_status: e.target.value })}
-                      className="w-full appearance-none px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner font-semibold cursor-pointer"
-                    >
-                      {leadStatusOptions.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
-                </div>
+                {/* Dynamic HubSpot Contact Fields */}
+                {renderHubSpotContactFields(newContactData, setNewContactData)}
 
                 {/* ======================================================== */}
                 {/* ADVANCED SEARCH & SELECT COMPANY (HubSpot Association) */}

@@ -25,7 +25,10 @@ export default async function handler(req, res) {
         'company.propertyChange',
         'deal.creation',
         'deal.deletion',
-        'deal.propertyChange'
+        'deal.propertyChange',
+        'task.creation',
+        'task.deletion',
+        'task.propertyChange'
       ],
       instructions: 'Configure this webhook URL in your HubSpot App developer settings under Webhooks.'
     });
@@ -58,10 +61,11 @@ export default async function handler(req, res) {
         occurredAt
       } = evt;
 
-      // Extract target object type (contact, company, deal)
+      // Extract target object type (contact, company, deal, task)
       let target = 'contact';
       if (subscriptionType.startsWith('company.')) target = 'company';
       else if (subscriptionType.startsWith('deal.')) target = 'deal';
+      else if (subscriptionType.startsWith('task.')) target = 'task';
       else if (subscriptionType.startsWith('contact.')) target = 'contact';
 
       // Extract action type

@@ -5,6 +5,7 @@ import OverviewView from '../components/dashboard/OverviewView';
 import ContactsView from '../components/dashboard/ContactsView';
 import CompaniesView from '../components/dashboard/CompaniesView';
 import DealsView from '../components/dashboard/DealsView';
+import TasksView from '../components/dashboard/TasksView';
 import SettingsView from '../components/dashboard/SettingsView';
 import ErrorLogsView from '../components/dashboard/ErrorLogsView';
 import RetryQueueView from '../components/dashboard/RetryQueueView';
@@ -22,6 +23,9 @@ function AdminDashboardContent() {
   const [contacts, setContacts] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [deals, setDeals] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [taskQueues, setTaskQueues] = useState([]);
+  const [taskTemplates, setTaskTemplates] = useState([]);
   const [pipelines, setPipelines] = useState([]);
   const [errorLogs, setErrorLogs] = useState([]);
   const [activities, setActivities] = useState([]);
@@ -84,10 +88,13 @@ function AdminDashboardContent() {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedContact, setSelectedContact] = useState(null);
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [taskViewTab, setTaskViewTab] = useState('all');
   const [initialLoading, setInitialLoading] = useState(true);
   const [totalContactsCount, setTotalContactsCount] = useState(null);
   const [totalCompaniesCount, setTotalCompaniesCount] = useState(null);
   const [totalDealsCount, setTotalDealsCount] = useState(null);
+  const [totalTasksCount, setTotalTasksCount] = useState(null);
   const [contactStats, setContactStats] = useState(null);
   const [contactsRefreshKey, setContactsRefreshKey] = useState(0);
 
@@ -95,6 +102,7 @@ function AdminDashboardContent() {
   const recentContactsRef = useRef(new Map());
   const recentCompaniesRef = useRef(new Map());
   const recentDealsRef = useRef(new Map());
+  const recentTasksRef = useRef(new Map());
   const RECENT_TTL_MS = 5 * 60 * 1000;
 
   const mergeWithRecentRecords = (fetchedList, recentRef) => {
@@ -116,15 +124,32 @@ function AdminDashboardContent() {
 
   // LOAD DATA FROM HUBSPOT & ERROR LOG APIs
   const loadContacts = useCallback(async (silent = false) => {
-    if (!can('view', 'contacts')) {
+    const canViewContacts = can('view', 'contacts');
+    const canAssociateContacts =
+      canViewContacts ||
+      can('view', 'deals') ||
+      can('create', 'deals') ||
+      can('edit', 'deals') ||
+      can('view', 'companies') ||
+      can('create', 'companies') ||
+      can('edit', 'companies') ||
+      can('view', 'tasks') ||
+      can('create', 'tasks') ||
+      can('edit', 'tasks');
+
+    if (!canAssociateContacts) {
       setContacts([]);
       return null;
     }
-    setError(null);
+    if (canViewContacts) {
+      setError(null);
+    }
     try {
-      const url = silent
-        ? '/api/contacts?limit=50&includeStats=true'
-        : '/api/contacts?limit=50&includeStats=true&refresh=true';
+      const url = canViewContacts
+        ? (silent
+          ? '/api/contacts?limit=50&includeStats=true'
+          : '/api/contacts?limit=50&includeStats=true&refresh=true')
+        : '/api/contacts?scope=association&limit=50';
       const res = await fetch(url, {
         headers: getAuthHeaders(),
       });
@@ -140,27 +165,44 @@ function AdminDashboardContent() {
       const data = await res.json();
       const mergedContacts = mergeWithRecentRecords(data.contacts || [], recentContactsRef);
       setContacts(mergedContacts);
-      if (data.total !== undefined) {
-        const extraCount = mergedContacts.length - (data.contacts || []).length;
-        setTotalContactsCount(data.total + Math.max(0, extraCount));
+      if (canViewContacts) {
+        if (data.total !== undefined) {
+          const extraCount = mergedContacts.length - (data.contacts || []).length;
+          setTotalContactsCount(data.total + Math.max(0, extraCount));
+        }
+        if (data.channelStats) setContactStats(data.channelStats);
+        setContactsRefreshKey(k => k + 1);
+        setLastSyncedAt(new Date().toLocaleTimeString());
       }
-      if (data.channelStats) setContactStats(data.channelStats);
-      setContactsRefreshKey(k => k + 1);
-      setLastSyncedAt(new Date().toLocaleTimeString());
       return data;
     } catch (err) {
-      if (!silent) setError(err.message);
+      if (canViewContacts && !silent) setError(err.message);
       return null;
     }
   }, [getAuthHeaders, logout, can]);
 
   const loadCompanies = useCallback(async (forceRefresh = false) => {
-    if (!can('view', 'companies')) {
+    const canViewCompanies = can('view', 'companies');
+    const canAssociateCompanies =
+      canViewCompanies ||
+      can('view', 'deals') ||
+      can('create', 'deals') ||
+      can('edit', 'deals') ||
+      can('view', 'contacts') ||
+      can('create', 'contacts') ||
+      can('edit', 'contacts') ||
+      can('view', 'tasks') ||
+      can('create', 'tasks') ||
+      can('edit', 'tasks');
+
+    if (!canAssociateCompanies) {
       setCompanies([]);
       return null;
     }
     try {
-      const url = forceRefresh ? '/api/companies?refresh=true' : '/api/companies';
+      const url = canViewCompanies
+        ? (forceRefresh ? '/api/companies?refresh=true' : '/api/companies')
+        : '/api/companies?scope=association';
       const res = await fetch(url, {
         headers: getAuthHeaders(),
       });
@@ -176,7 +218,7 @@ function AdminDashboardContent() {
         const data = await res.json();
         const mergedCompanies = mergeWithRecentRecords(data.companies || [], recentCompaniesRef);
         setCompanies(mergedCompanies);
-        if (data.total !== undefined) {
+        if (canViewCompanies && data.total !== undefined) {
           const extraCount = mergedCompanies.length - (data.companies || []).length;
           setTotalCompaniesCount(data.total + Math.max(0, extraCount));
         }
@@ -189,12 +231,21 @@ function AdminDashboardContent() {
   }, [getAuthHeaders, logout, can]);
 
   const loadDeals = useCallback(async (forceRefresh = false) => {
-    if (!can('view', 'deals')) {
+    const canViewDeals = can('view', 'deals');
+    const canAssociateDeals =
+      canViewDeals ||
+      can('view', 'tasks') ||
+      can('create', 'tasks') ||
+      can('edit', 'tasks');
+
+    if (!canAssociateDeals) {
       setDeals([]);
       return null;
     }
     try {
-      const url = forceRefresh ? '/api/deals?refresh=true' : '/api/deals';
+      const url = canViewDeals
+        ? (forceRefresh ? '/api/deals?refresh=true' : '/api/deals')
+        : '/api/deals?scope=association';
       const res = await fetch(url, {
         headers: getAuthHeaders(),
       });
@@ -210,7 +261,7 @@ function AdminDashboardContent() {
         const data = await res.json();
         const mergedDeals = mergeWithRecentRecords(data.deals || [], recentDealsRef);
         setDeals(mergedDeals);
-        if (data.total !== undefined) {
+        if (canViewDeals && data.total !== undefined) {
           const extraCount = mergedDeals.length - (data.deals || []).length;
           setTotalDealsCount(isSuperAdmin ? (data.total + Math.max(0, extraCount)) : mergedDeals.length);
         }
@@ -222,6 +273,42 @@ function AdminDashboardContent() {
     }
     return null;
   }, [getAuthHeaders, logout, can, isSuperAdmin]);
+
+  const loadTasks = useCallback(async (forceRefresh = false) => {
+    if (!can('view', 'tasks')) {
+      setTasks([]);
+      return null;
+    }
+    try {
+      const url = forceRefresh ? '/api/tasks?refresh=true' : '/api/tasks';
+      const res = await fetch(url, {
+        headers: getAuthHeaders(),
+      });
+      if (res.status === 401) {
+        logout('tasks_401', 'Your account has been deleted or deactivated. Session terminated.');
+        return null;
+      }
+      if (res.status === 403) {
+        setTasks([]);
+        return null;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        const mergedTasks = mergeWithRecentRecords(data.tasks || [], recentTasksRef);
+        setTasks(mergedTasks);
+        if (Array.isArray(data.queues)) setTaskQueues(data.queues);
+        if (Array.isArray(data.templates)) setTaskTemplates(data.templates);
+        if (data.total !== undefined) {
+          const extraCount = mergedTasks.length - (data.tasks || []).length;
+          setTotalTasksCount(data.total + Math.max(0, extraCount));
+        }
+        return data;
+      }
+    } catch (err) {
+      console.warn('Failed to load tasks:', err);
+    }
+    return null;
+  }, [getAuthHeaders, logout, can]);
 
   const loadErrorLogs = useCallback(async () => {
     if (!can('view', 'logs')) {
@@ -383,6 +470,58 @@ function AdminDashboardContent() {
     setTotalDealsCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
   }, []);
 
+  const handleOptimisticTaskCreated = useCallback((newTask) => {
+    if (newTask && newTask.id) {
+      recentTasksRef.current.set(String(newTask.id), {
+        item: newTask,
+        expiresAt: Date.now() + RECENT_TTL_MS
+      });
+      setTasks(prev => prependUniqueRecord(prev, newTask));
+      setTotalTasksCount(prev => (typeof prev === 'number' ? prev + 1 : prev));
+    }
+    loadActivityLogs();
+    setTimeout(() => {
+      loadTasks(true);
+      loadActivityLogs();
+    }, 3500);
+  }, [loadTasks, loadActivityLogs]);
+
+  const handleOptimisticTaskDeleted = useCallback((taskId) => {
+    if (!taskId) return;
+    recentTasksRef.current.delete(String(taskId));
+    setTasks(prev => prev.filter(t => String(t.id) !== String(taskId)));
+    setTotalTasksCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
+  }, []);
+
+  const handleQuickCompleteTask = useCallback(async (taskObj) => {
+    if (!taskObj || !can('edit', 'tasks')) return;
+    const prevStatus = taskObj.status;
+    setTasks(prev => prev.map(item => (item.id === taskObj.id ? { ...item, status: 'COMPLETED' } : item)));
+    if (selectedTask?.id === taskObj.id) {
+      setSelectedTask(prev => (prev ? { ...prev, status: 'COMPLETED' } : prev));
+    }
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: taskObj.id, status: 'COMPLETED' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to complete task');
+      if (data.formattedTask) {
+        setTasks(prev => {
+          const updated = prev.map(item => (item.id === taskObj.id ? data.formattedTask : item));
+          if (data.nextRecurringTask && !updated.some(item => item.id === data.nextRecurringTask.id)) {
+            return [data.nextRecurringTask, ...updated];
+          }
+          return updated;
+        });
+      }
+    } catch {
+      setTasks(prev => prev.map(item => (item.id === taskObj.id ? { ...item, status: prevStatus } : item)));
+    }
+  }, [can, getAuthHeaders, selectedTask?.id]);
+
   const triggerAutoRetry = useCallback(async () => {
     if (!can('view', 'retry')) return;
     try {
@@ -404,10 +543,14 @@ function AdminDashboardContent() {
   const loadAllData = useCallback(async (silent = false, forceReconcile = false) => {
     if (!silent) setLoading(true);
     try {
+      // Stagger primary CRM directories ahead of secondary logs/reconciliation to avoid HubSpot 429 burst limits
       await Promise.allSettled([
         loadContacts(silent),
-        loadCompanies(),
         loadDeals(!silent || forceReconcile),
+        loadTasks(!silent || forceReconcile)
+      ]);
+      await Promise.allSettled([
+        loadCompanies(),
         loadErrorLogs(),
         loadActivityLogs(forceReconcile)
       ]);
@@ -417,7 +560,7 @@ function AdminDashboardContent() {
       if (!silent) setLoading(false);
       setInitialLoading(false);
     }
-  }, [loadContacts, loadCompanies, loadDeals, loadErrorLogs, loadActivityLogs]);
+  }, [loadContacts, loadCompanies, loadDeals, loadTasks, loadErrorLogs, loadActivityLogs]);
 
   const pollCountRef = useRef(0);
 
@@ -533,6 +676,7 @@ function AdminDashboardContent() {
         contactsCount={totalContactsCount !== null ? totalContactsCount : filteredContacts.length}
         companiesCount={totalCompaniesCount !== null ? totalCompaniesCount : filteredCompanies.length}
         dealsCount={!isSuperAdmin ? filteredDeals.length : (totalDealsCount !== null ? totalDealsCount : filteredDeals.length)}
+        tasksCount={totalTasksCount !== null ? totalTasksCount : tasks.length}
         errorLogsCount={unresolvedErrorLogsCount}
         retryQueueCount={unresolvedErrorLogsCount}
         onLogout={logout}
@@ -568,6 +712,18 @@ function AdminDashboardContent() {
           setCustomStart={setCustomStart}
           customEnd={customEnd}
           setCustomEnd={setCustomEnd}
+          user={user}
+          tasks={can('view', 'tasks') ? tasks : []}
+          canEditTasks={can('edit', 'tasks')}
+          onOpenTasks={(tab = 'all') => {
+            setTaskViewTab(tab || 'all');
+            setActiveTab('tasks');
+          }}
+          onSelectTask={(taskObj) => {
+            setSelectedTask(taskObj);
+            setActiveTab('tasks');
+          }}
+          onCompleteTask={handleQuickCompleteTask}
         />
 
         {/* Dynamic View Body */}
@@ -581,6 +737,7 @@ function AdminDashboardContent() {
               contacts={filteredContacts}
               companies={filteredCompanies}
               deals={filteredDeals}
+              tasks={tasks}
               pipelines={pipelines}
               totalContactsCount={totalContactsCount}
               totalCompaniesCount={totalCompaniesCount}
@@ -678,6 +835,41 @@ function AdminDashboardContent() {
               <AccessRestrictedView
                 title="Deals Access Restricted"
                 moduleName="Deals & Pipelines"
+                onBack={() => setActiveTab('overview')}
+              />
+            )
+          )}
+
+          {activeTab === 'tasks' && (
+            can('view', 'tasks') ? (
+              <TasksView
+                tasks={tasks}
+                setTasks={setTasks}
+                queues={taskQueues}
+                templates={taskTemplates}
+                contacts={contacts}
+                companies={companies}
+                deals={deals}
+                pipelines={pipelines}
+                loading={loading}
+                error={error}
+                globalSearchQuery={searchQuery}
+                dateRange={dateRange}
+                customStart={customStart}
+                customEnd={customEnd}
+                selectedTask={selectedTask}
+                setSelectedTask={setSelectedTask}
+                viewTab={taskViewTab}
+                setViewTab={setTaskViewTab}
+                onRefreshTasks={() => loadTasks(true)}
+                onTaskCreated={handleOptimisticTaskCreated}
+                onTaskDeleted={handleOptimisticTaskDeleted}
+                onTemplatesSaved={setTaskTemplates}
+              />
+            ) : (
+              <AccessRestrictedView
+                title="Tasks Access Restricted"
+                moduleName="Tasks & Follow-ups"
                 onBack={() => setActiveTab('overview')}
               />
             )

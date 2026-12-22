@@ -22,7 +22,9 @@ import {
   RefreshCw,
   ExternalLink,
   Layers,
-  Clock
+  Clock,
+  CheckSquare,
+  AlertTriangle
 } from 'lucide-react';
 import { getSourceBadge, DEAL_STAGES } from './ContactsView';
 import { STAGE_NAME_MAP, resolveStageName } from '../../utils/stageResolver';
@@ -70,6 +72,7 @@ export default function OverviewView({
   contacts = [], 
   companies = [], 
   deals = [], 
+  tasks = [],
   pipelines = [],
   errorLogs = [], 
   activities = [],
@@ -87,6 +90,7 @@ export default function OverviewView({
   const canViewContacts = can ? can('view', 'contacts') : true;
   const canViewCompanies = can ? can('view', 'companies') : true;
   const canViewDeals = can ? can('view', 'deals') : true;
+  const canViewTasks = can ? can('view', 'tasks') : true;
   const canViewLogs = can ? can('view', 'logs') : true;
   const canViewActivity = can ? can('view', 'activity') : true;
 
@@ -153,6 +157,53 @@ export default function OverviewView({
   const adminPct = totalContacts > 0 ? Math.round((adminCount / totalContacts) * 100) : 0;
   const hsPct = totalContacts > 0 ? Math.round((hsCount / totalContacts) * 100) : 0;
   const webPct = totalContacts > 0 ? Math.round((webCount / totalContacts) * 100) : 0;
+
+  // Task SLA Metrics
+  const taskMetrics = useMemo(() => {
+    const now = new Date();
+    const nowTime = now.getTime();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const endToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+    let open = 0;
+    let overdue = 0;
+    let dueToday = 0;
+    let completed = 0;
+    let completedToday = 0;
+    const queueMap = new Map();
+
+    for (const t of tasks || []) {
+      const isDone = t.status === 'COMPLETED';
+      if (isDone) {
+        completed++;
+        const compMs = t.completionDate ? new Date(t.completionDate).getTime() : NaN;
+        if (!isNaN(compMs) && compMs >= startToday && compMs <= endToday) {
+          completedToday++;
+        }
+      } else {
+        open++;
+        const dueMs = t.dueDate ? new Date(t.dueDate).getTime() : NaN;
+        if (!isNaN(dueMs)) {
+          if (dueMs < nowTime) overdue++;
+          if (dueMs >= startToday && dueMs <= endToday) dueToday++;
+        }
+      }
+
+      for (const qName of t.queueNames || []) {
+        const entry = queueMap.get(qName) || { name: qName, open: 0, completed: 0 };
+        if (isDone) entry.completed++;
+        else entry.open++;
+        queueMap.set(qName, entry);
+      }
+    }
+
+    const total = (tasks || []).length;
+    const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const topQueues = [...queueMap.values()]
+      .sort((a, b) => (b.open + b.completed) - (a.open + a.completed))
+      .slice(0, 4);
+
+    return { total, open, overdue, dueToday, completed, completedToday, completionRate, topQueues };
+  }, [tasks]);
 
   // Helper to dynamically resolve stage labels from HubSpot pipelines or static map
   const resolveStageLabel = useCallback((stageId) => {
@@ -547,6 +598,80 @@ export default function OverviewView({
               </div>
             )}
           </div>
+
+          {/* Tasks & Follow-ups SLA Card */}
+          {canViewTasks && taskMetrics.total > 0 && (
+            <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.03)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-2xl bg-teal-50 text-[#00A389] border border-teal-200/80">
+                    <CheckSquare className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                      Tasks & Follow-ups SLA
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium">
+                      Queue completion health across {taskMetrics.total.toLocaleString()} synced HubSpot tasks
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('tasks')}
+                  className="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-[#007a8c] border border-teal-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <span>Open Tasks Queue</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-400">Open Tasks</div>
+                  <div className="text-xl font-black text-slate-900 mt-1">{taskMetrics.open}</div>
+                </div>
+                <div className={`p-3 rounded-2xl border ${taskMetrics.overdue > 0 ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-200/80'}`}>
+                  <div className={`text-[10px] font-extrabold uppercase flex items-center gap-1 ${taskMetrics.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                    {taskMetrics.overdue > 0 && <AlertTriangle className="w-3 h-3" />}
+                    <span>Overdue</span>
+                  </div>
+                  <div className={`text-xl font-black mt-1 ${taskMetrics.overdue > 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                    {taskMetrics.overdue}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80">
+                  <div className="text-[10px] font-extrabold uppercase text-amber-700">Due Today</div>
+                  <div className="text-xl font-black text-amber-800 mt-1">{taskMetrics.dueToday}</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/80">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-700">Completed Today</div>
+                  <div className="text-xl font-black text-emerald-700 mt-1">{taskMetrics.completedToday}</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-teal-50/70 border border-teal-200/80">
+                  <div className="text-[10px] font-extrabold uppercase text-[#007a8c]">Completion Rate</div>
+                  <div className="text-xl font-black text-[#007a8c] mt-1">{taskMetrics.completionRate}%</div>
+                </div>
+              </div>
+
+              {taskMetrics.topQueues.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {taskMetrics.topQueues.map(q => (
+                    <div
+                      key={q.name}
+                      onClick={() => onNavigate('tasks')}
+                      className="px-3 py-1.5 rounded-xl bg-purple-50/70 hover:bg-purple-100/70 border border-purple-200/80 text-xs font-bold text-purple-900 cursor-pointer flex items-center gap-2 transition-colors"
+                    >
+                      <span>{q.name}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white border border-purple-200 text-purple-700 font-extrabold">
+                        {q.open} open • {q.completed} done
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Deals Pipeline Stages Progression Matrix */}
           {canViewDeals && deals.length > 0 && (

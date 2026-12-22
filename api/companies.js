@@ -104,7 +104,21 @@ export default async function handler(req, res) {
                 console.log('❌ [API] Unauthorized admin request');
                 return res.status(401).json({ error: 'Unauthorized. Please log in.' });
             }
-            if (!can(auth.user, 'view', 'companies')) {
+            const isAssociationLookup = String(req.query?.scope || '').trim().toLowerCase() === 'association';
+            const canViewCompanies = can(auth.user, 'view', 'companies');
+            const canAssociateCompanies =
+                canViewCompanies ||
+                can(auth.user, 'view', 'deals') ||
+                can(auth.user, 'create', 'deals') ||
+                can(auth.user, 'edit', 'deals') ||
+                can(auth.user, 'view', 'contacts') ||
+                can(auth.user, 'create', 'contacts') ||
+                can(auth.user, 'edit', 'contacts') ||
+                can(auth.user, 'view', 'tasks') ||
+                can(auth.user, 'create', 'tasks') ||
+                can(auth.user, 'edit', 'tasks');
+
+            if (isAssociationLookup ? !canAssociateCompanies : !canViewCompanies) {
                 console.log('⚠️ [API] Access restricted to companies');
                 return res.status(403).json({ error: 'Access restricted to companies.' });
             }
@@ -150,6 +164,22 @@ export default async function handler(req, res) {
             const mergedCompanyResults = missingRecentCompanies.length > 0
                 ? [...missingRecentCompanies, ...baseResults]
                 : baseResults;
+
+            if (isAssociationLookup) {
+                const minimalCompanies = (mergedCompanyResults || [])
+                    .map((c) => ({
+                        id: c.id,
+                        name: c.properties?.name || c.properties?.domain || 'Unnamed Company',
+                        domain: c.properties?.domain || '—',
+                        createdate: c.properties?.createdate
+                    }))
+                    .sort((a, b) => new Date(b.createdate || 0) - new Date(a.createdate || 0));
+                return res.status(200).json({
+                    companies: minimalCompanies,
+                    total: rawCompaniesData.total,
+                    scope: 'association'
+                });
+            }
 
             const companies = mergedCompanyResults.map((c) => {
                 const srcInfo = sourcesMap[String(c.id)];

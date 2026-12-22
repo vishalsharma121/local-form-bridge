@@ -64,6 +64,7 @@ export default function TeamMembersView() {
     canAccessContacts: true,
     canAccessCompanies: true,
     canAccessDeals: true,
+    canAccessTasks: true,
     canAccessActivity: true,
     accessLevel: 'full'
   });
@@ -102,6 +103,7 @@ export default function TeamMembersView() {
     contacts: true,
     companies: false,
     deals: false,
+    tasks: false,
     activity: false,
     logs: false
   });
@@ -217,6 +219,12 @@ export default function TeamMembersView() {
           delete: Boolean(addFormData.canAccessDeals && addFormData.accessLevel === 'full'),
           editHandlers: false
         },
+        tasks: {
+          view: Boolean(addFormData.canAccessTasks),
+          create: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full'),
+          edit: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full'),
+          delete: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full')
+        },
         activity: {
           view: Boolean(addFormData.canAccessActivity)
         },
@@ -256,6 +264,7 @@ export default function TeamMembersView() {
         canAccessContacts: true,
         canAccessCompanies: true,
         canAccessDeals: true,
+        canAccessTasks: true,
         canAccessActivity: true,
         accessLevel: 'full'
       });
@@ -443,6 +452,12 @@ export default function TeamMembersView() {
         delete: effective.deals?.delete ?? (u.role === 'user'),
         editHandlers: effective.deals?.editHandlers ?? false
       },
+      tasks: {
+        view: effective.tasks?.view ?? true,
+        create: effective.tasks?.create ?? (u.role === 'user'),
+        edit: effective.tasks?.edit ?? (u.role === 'user'),
+        delete: effective.tasks?.delete ?? (u.role === 'user')
+      },
       activity: {
         view: effective.activity?.view ?? true
       },
@@ -456,7 +471,7 @@ export default function TeamMembersView() {
     setPermissionsModalUser(u);
     setPermsActiveTab('access');
     setPermsCategory('crm_objects');
-    setExpandedModules({ contacts: true, companies: false, deals: false, activity: false, logs: false });
+    setExpandedModules({ contacts: true, companies: false, deals: false, tasks: false, activity: false, logs: false });
     setExpandAll(false);
     setError('');
     setSuccessMsg('');
@@ -506,6 +521,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: true, create: true, edit: true, delete: true },
           deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
+          tasks: { view: true, create: true, edit: true, delete: true },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -516,6 +532,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: false, edit: false, delete: false },
           companies: { view: true, create: false, edit: false, delete: false },
           deals: { view: true, create: false, edit: false, delete: false, editHandlers: false },
+          tasks: { view: true, create: false, edit: false, delete: false },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -526,6 +543,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: false, create: false, edit: false, delete: false },
           deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
+          tasks: { view: true, create: true, edit: true, delete: true },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -590,6 +608,9 @@ export default function TeamMembersView() {
     }
     if (eff?.deals?.view) {
       modules.push({ label: 'Deals', icon: Briefcase, color: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' });
+    }
+    if (eff?.tasks?.view) {
+      modules.push({ label: 'Tasks', icon: CheckSquare, color: 'bg-teal-50 text-teal-700 border-teal-200/80' });
     }
     if (eff?.activity?.view) {
       modules.push({ label: 'Activity', icon: Activity, color: 'bg-purple-50 text-purple-700 border-purple-200/80' });
@@ -1150,10 +1171,11 @@ export default function TeamMembersView() {
                           canAccessContacts: true,
                           canAccessCompanies: true,
                           canAccessDeals: true,
+                          canAccessTasks: true,
                           canAccessActivity: true
                         }))}
                         className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
-                          addFormData.accessLevel === 'full' && (addFormData.canAccessContacts && addFormData.canAccessCompanies && addFormData.canAccessDeals && addFormData.canAccessActivity)
+                          addFormData.accessLevel === 'full' && (addFormData.canAccessContacts && addFormData.canAccessCompanies && addFormData.canAccessDeals && addFormData.canAccessTasks && addFormData.canAccessActivity)
                             ? 'bg-[#EE3124] text-white shadow-xs'
                             : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
                         }`}
@@ -1168,10 +1190,11 @@ export default function TeamMembersView() {
                           canAccessContacts: true,
                           canAccessCompanies: true,
                           canAccessDeals: true,
+                          canAccessTasks: true,
                           canAccessActivity: true
                         }))}
                         className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
-                          addFormData.accessLevel === 'view_only' && (addFormData.canAccessContacts && addFormData.canAccessCompanies && addFormData.canAccessDeals && addFormData.canAccessActivity)
+                          addFormData.accessLevel === 'view_only' && (addFormData.canAccessContacts && addFormData.canAccessCompanies && addFormData.canAccessDeals && addFormData.canAccessTasks && addFormData.canAccessActivity)
                             ? 'bg-slate-800 text-white shadow-xs'
                             : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
                         }`}
@@ -1185,6 +1208,7 @@ export default function TeamMembersView() {
                           canAccessContacts: false,
                           canAccessCompanies: false,
                           canAccessDeals: false,
+                          canAccessTasks: false,
                           canAccessActivity: false
                         }))}
                         className="px-2.5 py-1 rounded-lg cursor-pointer transition-all text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent"
@@ -1232,6 +1256,18 @@ export default function TeamMembersView() {
                     </label>
 
                     <label className={`flex items-center gap-2 p-2.5 rounded-xl border transition-all cursor-pointer ${
+                      addFormData.canAccessTasks ? 'bg-white border-orange-200 shadow-2xs' : 'bg-slate-100/60 border-slate-200/80 text-slate-400'
+                    }`}>
+                      <input
+                        type="checkbox"
+                        checked={addFormData.canAccessTasks}
+                        onChange={(e) => setAddFormData({ ...addFormData, canAccessTasks: e.target.checked })}
+                        className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 cursor-pointer"
+                      />
+                      <span>Tasks & Follow-ups</span>
+                    </label>
+
+                    <label className={`flex items-center gap-2 p-2.5 rounded-xl border transition-all cursor-pointer sm:col-span-2 ${
                       addFormData.canAccessActivity ? 'bg-white border-orange-200 shadow-2xs' : 'bg-slate-100/60 border-slate-200/80 text-slate-400'
                     }`}>
                       <input
@@ -1245,7 +1281,7 @@ export default function TeamMembersView() {
                   </div>
 
                   {/* Informative notice when no modules are selected */}
-                  {!addFormData.canAccessContacts && !addFormData.canAccessCompanies && !addFormData.canAccessDeals && !addFormData.canAccessActivity && (
+                  {!addFormData.canAccessContacts && !addFormData.canAccessCompanies && !addFormData.canAccessDeals && !addFormData.canAccessTasks && !addFormData.canAccessActivity && (
                     <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-fade-in">
                       <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                       <span>No CRM modules selected. This member will start with restricted access until permissions are granted.</span>
@@ -1684,6 +1720,7 @@ export default function TeamMembersView() {
                             contacts: next,
                             companies: next,
                             deals: next,
+                            tasks: next,
                             activity: next,
                             logs: next
                           });
@@ -1731,7 +1768,7 @@ export default function TeamMembersView() {
                       >
                         <span>CRM objects</span>
                         <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono">
-                          3
+                          4
                         </span>
                       </button>
                       <button
@@ -2135,6 +2172,114 @@ export default function TeamMembersView() {
                           )}
                         </div>
                       )}
+
+                      {/* 4. TASKS CARD */}
+                      {(!permsSearch || 'tasks'.includes(permsSearch.toLowerCase())) && (
+                        <div className="border border-slate-200/90 rounded-2xl p-4 sm:p-5 transition-all bg-white hover:border-slate-300 shadow-2xs">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedModules(prev => ({ ...prev, tasks: !prev.tasks }))}
+                                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer mt-0.5"
+                              >
+                                {expandedModules.tasks || expandAll ? (
+                                  <ChevronDown className="w-4 h-4" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4" />
+                                )}
+                              </button>
+                              <div>
+                                <h4 className="text-sm font-extrabold text-slate-900">Tasks</h4>
+                                <p className="text-xs text-slate-500 font-medium mt-0.5">
+                                  Manage follow-up tasks, queues, due dates, and CRM record associations.
+                                </p>
+                                <div className="mt-2 text-[11px] font-semibold text-slate-600">
+                                  {userPermsDraft.tasks?.view ? (
+                                    <span>
+                                      View ({userPermsDraft.tasks.view ? 'All tasks' : 'None'}),
+                                      Create ({userPermsDraft.tasks.create ? 'Allowed' : 'Disallowed'}),
+                                      Edit ({userPermsDraft.tasks.edit ? 'All tasks' : 'None'}),
+                                      Delete ({userPermsDraft.tasks.delete ? 'All tasks' : 'None'})
+                                    </span>
+                                  ) : (
+                                    <span className="text-rose-500 font-bold">Access Disabled</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleModule('tasks')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                                userPermsDraft.tasks?.view
+                                  ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                              }`}
+                            >
+                              <span>{userPermsDraft.tasks?.view ? 'ON' : 'OFF'}</span>
+                              {userPermsDraft.tasks?.view && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                            </button>
+                          </div>
+
+                          {(expandedModules.tasks || expandAll) && userPermsDraft.tasks?.view && (
+                            <div className="mt-4 pt-4 border-t border-slate-100 bg-slate-50/70 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={userPermsDraft.tasks?.view}
+                                  onChange={() => handleToggleAction('tasks', 'view')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">View Tasks</strong>
+                                  <span className="text-[11px] text-slate-500">Access tasks list, queues, and notes</span>
+                                </div>
+                              </label>
+
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={userPermsDraft.tasks?.create}
+                                  onChange={() => handleToggleAction('tasks', 'create')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">Create Tasks</strong>
+                                  <span className="text-[11px] text-slate-500">Create new HubSpot follow-up tasks</span>
+                                </div>
+                              </label>
+
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={userPermsDraft.tasks?.edit}
+                                  onChange={() => handleToggleAction('tasks', 'edit')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">Edit & Complete Tasks</strong>
+                                  <span className="text-[11px] text-slate-500">Toggle status, update due dates, queues & links</span>
+                                </div>
+                              </label>
+
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={userPermsDraft.tasks?.delete}
+                                  onChange={() => handleToggleAction('tasks', 'delete')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">Delete Tasks</strong>
+                                  <span className="text-[11px] text-slate-500">Remove tasks from HubSpot CRM</span>
+                                </div>
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2242,6 +2387,12 @@ export default function TeamMembersView() {
                             <span className="font-bold text-slate-800">Deals & Pipeline</span>
                             <span className={`font-extrabold ${userPermsDraft.deals?.view ? 'text-emerald-600' : 'text-slate-400'}`}>
                               {getSummary(userPermsDraft.deals)}
+                            </span>
+                          </div>
+                          <div className="py-2.5 flex items-center justify-between">
+                            <span className="font-bold text-slate-800">Tasks & Follow-ups</span>
+                            <span className={`font-extrabold ${userPermsDraft.tasks?.view ? 'text-emerald-600' : 'text-slate-400'}`}>
+                              {getSummary(userPermsDraft.tasks)}
                             </span>
                           </div>
                         </>

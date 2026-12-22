@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Activity, 
@@ -12,6 +12,7 @@ import {
   Users, 
   Building2, 
   Briefcase, 
+  CheckSquare,
   Info, 
   ChevronLeft, 
   ChevronRight, 
@@ -132,13 +133,14 @@ function ActivityPropertiesCard({ activity }) {
       hubspotDealId: 'HubSpot Deal ID',
       hubspotContactId: 'HubSpot Contact ID',
       hubspotCompanyId: 'HubSpot Company ID',
+      taskId: 'HubSpot Task ID',
       syncedRecordId: 'HubSpot Synced ID',
       contactId: 'Associated Contact ID',
       companyId: 'Associated Company ID',
       city: 'City',
       state: 'State / Province',
       country: 'Country',
-      subject: 'Subject Line',
+      subject: 'Title / Subject',
       message: 'Inquiry Message',
       notes: 'Internal Notes',
     };
@@ -267,10 +269,6 @@ export default function ActivityFeedView({
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, statusFilter, typeFilter, memberFilter, activities.length]);
-
   const filteredActivities = useMemo(() => {
     return activities.filter((act) => {
       const q = searchQuery.toLowerCase().trim();
@@ -299,11 +297,12 @@ export default function ActivityFeedView({
   }, [activities, searchQuery, statusFilter, typeFilter, memberFilter, isSuperAdmin]);
 
   const totalPages = Math.ceil(filteredActivities.length / pageSize) || 1;
+  const safePage = Math.min(currentPage, totalPages);
 
   const paginatedActivities = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return filteredActivities.slice(start, start + pageSize);
-  }, [filteredActivities, currentPage, pageSize]);
+  }, [filteredActivities, safePage, pageSize]);
 
   const handleConfirmClear = async () => {
     setIsClearing(true);
@@ -328,6 +327,7 @@ export default function ActivityFeedView({
       case 'contact': return <Users className="w-3.5 h-3.5" />;
       case 'company': return <Building2 className="w-3.5 h-3.5" />;
       case 'deal': return <Briefcase className="w-3.5 h-3.5" />;
+      case 'task': return <CheckSquare className="w-3.5 h-3.5" />;
       default: return <Activity className="w-3.5 h-3.5" />;
     }
   };
@@ -482,7 +482,7 @@ export default function ActivityFeedView({
             type="text"
             placeholder={isSuperAdmin ? "Search sync messages, team members, or status codes..." : "Search your sync messages or status codes..."}
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
             className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-inner"
           />
         </div>
@@ -495,7 +495,7 @@ export default function ActivityFeedView({
               <User className="w-3.5 h-3.5 text-slate-400" />
               <select
                 value={memberFilter}
-                onChange={(e) => setMemberFilter(e.target.value)}
+                onChange={(e) => { setMemberFilter(e.target.value); setCurrentPage(1); }}
                 className="bg-transparent text-slate-800 font-extrabold focus:outline-none cursor-pointer text-xs"
               >
                 <option value="all">All Members ({teamMembersList.length})</option>
@@ -515,7 +515,7 @@ export default function ActivityFeedView({
             ].map((btn) => (
               <button
                 key={btn.id}
-                onClick={() => setStatusFilter(btn.id)}
+                onClick={() => { setStatusFilter(btn.id); setCurrentPage(1); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
                   statusFilter === btn.id
                     ? 'bg-gradient-to-r from-[#F7941D] to-[#EE3124] text-white shadow-md shadow-orange-600/20'
@@ -534,10 +534,11 @@ export default function ActivityFeedView({
               { id: 'contact', label: 'Contacts' },
               { id: 'company', label: 'Companies' },
               { id: 'deal', label: 'Deals' },
+              { id: 'task', label: 'Tasks' },
             ].map((btn) => (
               <button
                 key={btn.id}
-                onClick={() => setTypeFilter(btn.id)}
+                onClick={() => { setTypeFilter(btn.id); setCurrentPage(1); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
                   typeFilter === btn.id
                     ? 'bg-gradient-to-r from-[#F7941D] to-[#EE3124] text-white shadow-md shadow-orange-600/20'
@@ -630,9 +631,9 @@ export default function ActivityFeedView({
                         <div className="max-w-[320px] sm:max-w-[420px] truncate text-xs font-semibold">
                           {renderFormattedActivityMessage(act.message)}
                         </div>
-                        {(act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.email) && (
+                        {(act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.subject || act.entityInfo?.email) && (
                           <span className="text-[11px] font-mono text-slate-500 block truncate">
-                            Target: {act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.email}
+                            Target: {act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.subject || act.entityInfo?.email}
                           </span>
                         )}
                       </td>
@@ -656,9 +657,9 @@ export default function ActivityFeedView({
             {filteredActivities.length > pageSize && (
               <div className="shrink-0 px-4 py-3 bg-slate-50 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
                 <div>
-                  Showing <span className="font-bold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
+                  Showing <span className="font-bold text-slate-800">{(safePage - 1) * pageSize + 1}</span> to{' '}
                   <span className="font-bold text-slate-800">
-                    {Math.min(currentPage * pageSize, filteredActivities.length)}
+                    {Math.min(safePage * pageSize, filteredActivities.length)}
                   </span>{' '}
                   of <span className="font-bold text-slate-800">{filteredActivities.length}</span> entries
                 </div>
@@ -666,17 +667,17 @@ export default function ActivityFeedView({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
+                    disabled={safePage === 1}
                     className="p-1.5 rounded-xl bg-white border border-slate-200 disabled:opacity-40 hover:bg-slate-100 transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4 text-slate-600" />
                   </button>
                   <span className="font-bold text-slate-700">
-                    Page {currentPage} of {totalPages}
+                    Page {safePage} of {totalPages}
                   </span>
                   <button
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={currentPage >= totalPages}
+                    disabled={safePage >= totalPages}
                     className="p-1.5 rounded-xl bg-white border border-slate-200 disabled:opacity-40 hover:bg-slate-100 transition-colors"
                   >
                     <ChevronRight className="w-4 h-4 text-slate-600" />
@@ -756,7 +757,7 @@ export default function ActivityFeedView({
                 }
 
                 let triggerTitle = 'Triggered By User';
-                let triggerBadge = 'User';
+                let triggerBadge;
                 let badgeStyle = 'bg-purple-100 text-purple-800 border-purple-200';
                 let iconEl = <UserCheck className="w-4 h-4 text-white" />;
                 let iconBg = 'bg-purple-600';

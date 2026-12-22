@@ -92,8 +92,25 @@ function isTeamMemberDealAccessible(user, deal) {
 const DEAL_PROPERTIES = [
     'dealname', 'pipeline', 'dealstage', 'amount', 'closedate',
     'hubspot_owner_id', 'dealtype', 'hs_priority', 'lead_source',
+    'service_line', 'platform_thread_url', 'engagement_type',
+    'lost_reason_category', 'closed_lost_reason', 'delivery_date',
+    'client_email_confirmed', 'project_start_date', 'last_client_reply_date',
     'description', 'createdate', HUBSPOT_HANDLER_PROPERTY
 ];
+
+function normalizeDateOnly(val) {
+    if (!val) return '';
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const d = new Date(str);
+    return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : str;
+}
+
+function normalizeBooleanProp(val) {
+    if (val === true || String(val).toLowerCase() === 'true' || String(val).toLowerCase() === 'yes') return 'true';
+    if (val === false || String(val).toLowerCase() === 'false' || String(val).toLowerCase() === 'no') return 'false';
+    return '';
+}
 
 /**
  * Concurrently fetches all deals from HubSpot using Search API pagination.
@@ -162,7 +179,17 @@ export default async function handler(req, res) {
                 console.log('❌ [API] Unauthorized admin request');
                 return res.status(401).json({ error: 'Unauthorized. Please log in.' });
             }
-            if (!can(auth.user, 'view', 'deals')) {
+            const isAssociationLookup = String(req.query?.scope || '').trim().toLowerCase() === 'association';
+            const canViewDeals = can(auth.user, 'view', 'deals');
+            const canAssociateDeals =
+                canViewDeals ||
+                can(auth.user, 'view', 'tasks') ||
+                can(auth.user, 'create', 'tasks') ||
+                can(auth.user, 'edit', 'tasks') ||
+                can(auth.user, 'view', 'contacts') ||
+                can(auth.user, 'create', 'contacts');
+
+            if (isAssociationLookup ? !canAssociateDeals : !canViewDeals) {
                 console.log('⚠️ [API] Access restricted to deals');
                 return res.status(403).json({ error: 'Access restricted to deals.' });
             }
@@ -282,6 +309,15 @@ export default async function handler(req, res) {
                     hubspot_owner_id: d.properties.hubspot_owner_id || '',
                     dealtype: d.properties.dealtype || '',
                     hs_priority: d.properties.hs_priority || '',
+                    service_line: d.properties.service_line || '',
+                    platform_thread_url: d.properties.platform_thread_url || '',
+                    engagement_type: d.properties.engagement_type || '',
+                    lost_reason_category: d.properties.lost_reason_category || '',
+                    closed_lost_reason: d.properties.closed_lost_reason || '',
+                    delivery_date: d.properties.delivery_date || '',
+                    client_email_confirmed: d.properties.client_email_confirmed || '',
+                    project_start_date: d.properties.project_start_date || '',
+                    last_client_reply_date: d.properties.last_client_reply_date || '',
                     lead_source: leadSource,
                     hubspot_lead_source: d.properties.lead_source || '',
                     created_by: creator,
@@ -328,6 +364,17 @@ export default async function handler(req, res) {
                 } catch (pErr) {
                     console.warn('⚠️ [API] Failed to fetch pipelines:', pErr.message);
                 }
+            }
+
+            if (isAssociationLookup) {
+                const minimalDeals = deals.map(d => ({
+                    id: d.id,
+                    dealname: d.dealname,
+                    pipeline: d.pipeline,
+                    dealstage: d.dealstage,
+                    amount: d.amount
+                }));
+                return res.status(200).json({ deals: minimalDeals, total: minimalDeals.length, scope: 'association' });
             }
 
             // Role-based visibility: Super Admin and Admin see all deals, Team Member only sees assigned or self-created deals
@@ -450,6 +497,15 @@ export default async function handler(req, res) {
                 deal_lead_source,
                 dealtype,
                 hs_priority,
+                service_line,
+                platform_thread_url,
+                engagement_type,
+                lost_reason_category,
+                closed_lost_reason,
+                delivery_date,
+                client_email_confirmed,
+                project_start_date,
+                last_client_reply_date,
                 contactId,
                 companyId,
             } = req.body || {};
@@ -539,6 +595,30 @@ export default async function handler(req, res) {
                 properties.hs_priority = String(hs_priority).trim();
             }
 
+            const optionalTextProps = {
+                service_line,
+                platform_thread_url,
+                engagement_type,
+                lost_reason_category,
+                closed_lost_reason
+            };
+            for (const [key, rawVal] of Object.entries(optionalTextProps)) {
+                if (rawVal !== undefined && rawVal !== null && String(rawVal).trim()) {
+                    properties[key] = String(rawVal).trim();
+                }
+            }
+
+            const dateOnlyProps = { delivery_date, project_start_date, last_client_reply_date };
+            for (const [key, rawVal] of Object.entries(dateOnlyProps)) {
+                const normalized = normalizeDateOnly(rawVal);
+                if (normalized) properties[key] = normalized;
+            }
+
+            const confirmedNorm = normalizeBooleanProp(client_email_confirmed);
+            if (confirmedNorm) {
+                properties.client_email_confirmed = confirmedNorm;
+            }
+
             // Set HubSpot `deal_handled_by` on newly created deals
             // By default, if any user (admin, super_admin, or team member) creates a deal,
             // the deal is assigned to them unless other handlers were explicitly chosen.
@@ -604,21 +684,23 @@ export default async function handler(req, res) {
                             if (opts.body) {
                                 const parsed = JSON.parse(opts.body);
                                 let modified = false;
-                                if (parsed.properties && parsed.properties.lead_source && errData.message?.includes('lead_source')) {
-                                    delete parsed.properties.lead_source;
-                                    modified = true;
+                                const errStr = JSON.stringify(errData);
+                                const badProps = new Set(['lead_source', 'hubspot_owner_id', 'dealtype', 'hs_priority']);
+                                const propMatches = errStr.match(/Property \\?"?([a-zA-Z0-9_]+)\\?"? does not exist/gi) || [];
+                                propMatches.forEach(m => {
+                                    const clean = m.replace(/Property \\?"?/i, '').replace(/\\?"? does not exist/i, '').trim();
+                                    if (clean) badProps.add(clean);
+                                });
+                                if (Array.isArray(errData.errors)) {
+                                    errData.errors.forEach(e => {
+                                        if (e.name) badProps.add(e.name);
+                                    });
                                 }
-                                if (parsed.properties && parsed.properties.hubspot_owner_id && errData.message?.includes('hubspot_owner_id')) {
-                                    delete parsed.properties.hubspot_owner_id;
-                                    modified = true;
-                                }
-                                if (parsed.properties && parsed.properties.dealtype && errData.message?.includes('dealtype')) {
-                                    delete parsed.properties.dealtype;
-                                    modified = true;
-                                }
-                                if (parsed.properties && parsed.properties.hs_priority && errData.message?.includes('hs_priority')) {
-                                    delete parsed.properties.hs_priority;
-                                    modified = true;
+                                for (const prop of badProps) {
+                                    if (parsed.properties && parsed.properties[prop] !== undefined && errStr.includes(prop)) {
+                                        delete parsed.properties[prop];
+                                        modified = true;
+                                    }
                                 }
                                 if (modified) {
                                     opts.body = JSON.stringify(parsed);
@@ -720,6 +802,15 @@ export default async function handler(req, res) {
                 hubspot_owner_id: dealData.properties?.hubspot_owner_id || properties.hubspot_owner_id || '',
                 dealtype: dealData.properties?.dealtype || properties.dealtype || '',
                 hs_priority: dealData.properties?.hs_priority || properties.hs_priority || '',
+                service_line: dealData.properties?.service_line || properties.service_line || '',
+                platform_thread_url: dealData.properties?.platform_thread_url || properties.platform_thread_url || '',
+                engagement_type: dealData.properties?.engagement_type || properties.engagement_type || '',
+                lost_reason_category: dealData.properties?.lost_reason_category || properties.lost_reason_category || '',
+                closed_lost_reason: dealData.properties?.closed_lost_reason || properties.closed_lost_reason || '',
+                delivery_date: dealData.properties?.delivery_date || properties.delivery_date || '',
+                client_email_confirmed: dealData.properties?.client_email_confirmed || properties.client_email_confirmed || '',
+                project_start_date: dealData.properties?.project_start_date || properties.project_start_date || '',
+                last_client_reply_date: dealData.properties?.last_client_reply_date || properties.last_client_reply_date || '',
                 lead_source: 'Admin Dashboard',
                 hubspot_lead_source: dealData.properties?.lead_source || properties.lead_source || '',
                 created_by: userName,
@@ -778,7 +869,13 @@ export default async function handler(req, res) {
                 return res.status(403).json({ error: 'Permission denied. Your user permissions do not allow editing deals.' });
             }
 
-            const { id, dealname, pipeline, dealstage, amount, closedate, hubspot_owner_id, dealtype, hs_priority, deal_lead_source } = req.body || {};
+            const {
+                id, dealname, pipeline, dealstage, amount, closedate, hubspot_owner_id,
+                dealtype, hs_priority, deal_lead_source,
+                service_line, platform_thread_url, engagement_type,
+                lost_reason_category, closed_lost_reason, delivery_date,
+                client_email_confirmed, project_start_date, last_client_reply_date
+            } = req.body || {};
             const dealId = id || req.query?.id;
 
             if (!dealId) {
@@ -793,7 +890,7 @@ export default async function handler(req, res) {
             let oldRecord = {};
             try {
                 const getOldRes = await fetch(
-                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=dealname,pipeline,dealstage,amount,closedate,hubspot_owner_id,dealtype,hs_priority,lead_source,description,${HUBSPOT_HANDLER_PROPERTY}`,
+                    `https://api.hubapi.com/crm/v3/objects/deals/${dealId}?properties=${encodeURIComponent(DEAL_PROPERTIES.join(','))}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
                 if (getOldRes.ok) {
@@ -859,6 +956,15 @@ export default async function handler(req, res) {
                     ? deal_lead_source.map(v => String(v).trim()).filter(Boolean).join(';')
                     : String(deal_lead_source || '').trim();
             }
+            if (service_line !== undefined) properties.service_line = String(service_line || '').trim();
+            if (platform_thread_url !== undefined) properties.platform_thread_url = String(platform_thread_url || '').trim();
+            if (engagement_type !== undefined) properties.engagement_type = String(engagement_type || '').trim();
+            if (lost_reason_category !== undefined) properties.lost_reason_category = String(lost_reason_category || '').trim();
+            if (closed_lost_reason !== undefined) properties.closed_lost_reason = String(closed_lost_reason || '').trim();
+            if (delivery_date !== undefined) properties.delivery_date = normalizeDateOnly(delivery_date);
+            if (project_start_date !== undefined) properties.project_start_date = normalizeDateOnly(project_start_date);
+            if (last_client_reply_date !== undefined) properties.last_client_reply_date = normalizeDateOnly(last_client_reply_date);
+            if (client_email_confirmed !== undefined) properties.client_email_confirmed = normalizeBooleanProp(client_email_confirmed);
 
             if (can(auth.user, 'editHandlers', 'deals') && (req.body?.assigned_user_ids !== undefined || req.body?.assigned_user_id !== undefined || req.body?.assigned_to !== undefined)) {
                 const handlerIds = Array.isArray(req.body.assigned_user_ids)
@@ -981,6 +1087,35 @@ export default async function handler(req, res) {
             if (properties.hs_priority !== undefined && properties.hs_priority !== (oldRecord.hs_priority || '')) {
                 changes.hs_priority = { old: oldRecord.hs_priority || '—', new: properties.hs_priority || '—' };
                 diffParts.push(`Priority ("${oldRecord.hs_priority || '—'}" → "${properties.hs_priority || '—'}")`);
+            }
+
+            const extendedDiffSpecs = [
+                { key: 'service_line', label: 'Service Line' },
+                { key: 'platform_thread_url', label: 'Platform Thread URL' },
+                { key: 'engagement_type', label: 'Engagement Type' },
+                { key: 'lost_reason_category', label: 'Lost Reason Category' },
+                { key: 'closed_lost_reason', label: 'Closed Lost Reason' },
+                { key: 'delivery_date', label: 'Delivery Date', isDate: true },
+                { key: 'project_start_date', label: 'Project Start Date', isDate: true },
+                { key: 'last_client_reply_date', label: 'Last Client Reply Date', isDate: true },
+                { key: 'client_email_confirmed', label: 'Client Email Confirmed', isBool: true }
+            ];
+            for (const spec of extendedDiffSpecs) {
+                if (properties[spec.key] === undefined) continue;
+                const rawOld = oldRecord[spec.key] || '';
+                const rawNew = properties[spec.key] || '';
+                const changed = spec.isDate
+                    ? toDateKey(rawNew) !== toDateKey(rawOld)
+                    : rawNew !== rawOld;
+                if (!changed) continue;
+                const fmtVal = (v) => {
+                    if (!v) return '—';
+                    if (spec.isDate) return formatDiffDate(v);
+                    if (spec.isBool) return v === 'true' ? 'Yes' : v === 'false' ? 'No' : v;
+                    return v;
+                };
+                changes[spec.key] = { old: fmtVal(rawOld), new: fmtVal(rawNew) };
+                diffParts.push(`${spec.label} ("${fmtVal(rawOld)}" → "${fmtVal(rawNew)}")`);
             }
 
             if (properties[HUBSPOT_HANDLER_PROPERTY] !== undefined) {

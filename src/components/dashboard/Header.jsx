@@ -1,15 +1,21 @@
-import { 
-  Menu, 
-  RefreshCw, 
-  Search, 
-  LogOut, 
+import { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Menu,
+  RefreshCw,
+  Search,
+  LogOut,
   ChevronRight,
   Radio,
   CheckCircle2,
   Calendar,
-  Download
+  Bell,
+  Clock,
+  AlertTriangle,
+  ExternalLink,
+  Check
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { formatDateTime } from '../../utils/dateFilterUtils';
 
 export default function Header({
   activeTab,
@@ -28,8 +34,112 @@ export default function Header({
   customStart = '',
   setCustomStart,
   customEnd = '',
-  setCustomEnd
+  setCustomEnd,
+  user = null,
+  tasks = [],
+  canEditTasks = true,
+  onOpenTasks,
+  onSelectTask,
+  onCompleteTask
 }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showReminderMenu, setShowReminderMenu] = useState(false);
+  const [reminderFilterTab, setReminderFilterTab] = useState('overdue'); // 'reminders' | 'overdue'
+  const [onlyMyTasks, setOnlyMyTasks] = useState(false);
+  const [notifPerm, setNotifPerm] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
+  const notifiedIdsRef = useRef(new Set());
+  const bellWrapRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!showReminderMenu) return;
+    const onOutside = (e) => {
+      if (bellWrapRef.current && !bellWrapRef.current.contains(e.target)) {
+        setShowReminderMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [showReminderMenu]);
+
+  const myUserId = Number(user?.id || user?.userId || 0);
+  const myNameLower = (user?.name || '').toLowerCase().trim();
+
+  const { dueReminders, dueTodayList, overdueList } = useMemo(() => {
+    const nowDt = new Date(nowMs);
+    const startToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 0, 0, 0, 0).getTime();
+    const endToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 23, 59, 59, 999).getTime();
+
+    const reminders = [];
+    const todayItems = [];
+    const overdue = [];
+
+    for (const t of tasks || []) {
+      if (!t || t.status === 'COMPLETED') continue;
+      if (onlyMyTasks && myUserId) {
+        const isHandler = Array.isArray(t.dealHandlerUserIds) && t.dealHandlerUserIds.includes(myUserId);
+        const isCreator = Number(t.created_by_user_id || 0) === myUserId;
+        const dealsMatch = myNameLower && (t.associatedDeals || []).some(d => (d.dealname || '').toLowerCase().includes(myNameLower));
+        if (!isHandler && !isCreator && !dealsMatch) continue;
+      }
+
+      if (t.reminderAt) {
+        const rMs = new Date(t.reminderAt).getTime();
+        if (!isNaN(rMs) && rMs >= nowMs - 12 * 60 * 60 * 1000 && rMs <= nowMs + 24 * 60 * 60 * 1000) {
+          reminders.push(t);
+        }
+      }
+      if (t.dueDate) {
+        const dMs = new Date(t.dueDate).getTime();
+        if (!isNaN(dMs)) {
+          if (dMs < nowMs) {
+            overdue.push(t);
+          } else if (dMs >= startToday && dMs <= endToday) {
+            todayItems.push(t);
+          }
+        }
+      }
+    }
+
+    reminders.sort((a, b) => new Date(a.reminderAt) - new Date(b.reminderAt));
+    todayItems.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+    overdue.sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate));
+
+    return { dueReminders: reminders, dueTodayList: todayItems, overdueList: overdue };
+  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower]);
+
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const t of dueReminders) {
+      const rMs = new Date(t.reminderAt).getTime();
+      if (rMs <= nowMs && rMs >= nowMs - 5 * 60 * 1000 && !notifiedIdsRef.current.has(t.id)) {
+        notifiedIdsRef.current.add(t.id);
+        try {
+          const n = new Notification(`Task Reminder: ${t.subject}`, {
+            body: t.reminderLabel || (t.dueDate ? `Due ${formatDateTime(t.dueDate)}` : 'Follow-up task reminder')
+          });
+          n.onclick = () => {
+            window.focus();
+            if (onSelectTask) onSelectTask(t);
+            else if (onOpenTasks) onOpenTasks('due_today');
+          };
+        } catch {
+          // Ignore browser notification exceptions
+        }
+      }
+    }
+  }, [dueReminders, nowMs, onOpenTasks, onSelectTask]);
+
+  const activeUrgentCount = dueReminders.length + dueTodayList.length;
+  const alertBadgeCount = activeUrgentCount > 0 ? activeUrgentCount : overdueList.length;
+  const reminderTabItems = [...dueReminders, ...dueTodayList.filter(t => !dueReminders.some(r => r.id === t.id))];
+  const visibleBellItems = (reminderFilterTab === 'reminders' && reminderTabItems.length > 0)
+    ? reminderTabItems
+    : (reminderFilterTab === 'reminders' ? [] : overdueList);
   const getBreadcrumbTitle = () => {
     switch (activeTab) {
       case 'overview':
@@ -40,6 +150,8 @@ export default function Header({
         return { title: 'Companies Directory', desc: 'Manage HubSpot company organizations and domains' };
       case 'deals':
         return { title: 'Deals & Sales Pipeline', desc: 'Manage HubSpot deals, stages, and company associations' };
+      case 'tasks':
+        return { title: 'Tasks & Follow-ups', desc: 'Manage HubSpot tasks, due dates, queues, and CRM associations' };
       case 'error-logs':
         return { title: 'Sync Error History', desc: 'Audit sync failures and retry queue items' };
       case 'retry-queue':
@@ -94,7 +206,7 @@ export default function Header({
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search contacts, companies, deals..."
+              placeholder="Search contacts, companies, deals, tasks..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm bg-slate-100/80 border border-slate-200/90 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
@@ -197,6 +309,209 @@ export default function Header({
               </>
             )}
           </button>
+
+          {/* Live Task Reminder & Overdue Bell */}
+          {tasks.length > 0 && (
+            <div ref={bellWrapRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowReminderMenu(prev => !prev)}
+                className={`relative p-2 rounded-xl border transition-colors cursor-pointer ${
+                  dueReminders.length > 0
+                    ? 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+                    : overdueList.length > 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+                }`}
+                title="Task reminders & overdue follow-ups"
+              >
+                <Bell className="w-4 h-4" />
+                {alertBadgeCount > 0 && (
+                  <span className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-white flex items-center justify-center ${
+                    dueReminders.length > 0 ? 'bg-amber-500' : 'bg-rose-600'
+                  }`}>
+                    {alertBadgeCount > 99 ? '99+' : alertBadgeCount}
+                  </span>
+                )}
+              </button>
+
+              {showReminderMenu && (
+                <div className="absolute right-0 mt-2 w-[380px] max-w-[calc(100vw-24px)] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-[9990]">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">Task Reminders &amp; Overdue</div>
+                        <div className="text-[11px] text-slate-500">
+                          {reminderTabItems.length} due/upcoming • {overdueList.length} overdue
+                        </div>
+                      </div>
+                      {notifPerm === 'default' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const perm = await Notification.requestPermission();
+                              setNotifPerm(perm);
+                            } catch { /* ignore */ }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer"
+                        >
+                          Enable Alerts
+                        </button>
+                      )}
+                      {notifPerm === 'granted' && (
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-extrabold">
+                          Alerts On
+                        </span>
+                      )}
+                      {notifPerm === 'denied' && (
+                        <span
+                          title="Notifications are blocked in your browser site settings"
+                          className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-600 text-[10px] font-bold"
+                        >
+                          Blocked
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center bg-white p-0.5 rounded-xl border border-slate-200 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setReminderFilterTab('reminders')}
+                          className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                            reminderFilterTab === 'reminders' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Reminders ({reminderTabItems.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReminderFilterTab('overdue')}
+                          className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                            reminderFilterTab === 'overdue' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Overdue ({overdueList.length})
+                        </button>
+                      </div>
+
+                      {myUserId > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setOnlyMyTasks(prev => !prev)}
+                          className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                            onlyMyTasks
+                              ? 'bg-teal-50 border-[#0091ae]/40 text-[#007a8c]'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {onlyMyTasks ? 'My Tasks ✓' : 'All Tasks'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {visibleBellItems.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">
+                        {reminderFilterTab === 'reminders'
+                          ? 'No reminders or tasks due in the next 24 hours.'
+                          : 'No overdue tasks found.'}
+                      </div>
+                    ) : (
+                      visibleBellItems.slice(0, 20).map((t) => {
+                        const dealObj = t.associatedDeals?.[0];
+                        const contactObj = t.associatedContacts?.[0];
+                        const contextLabel = dealObj?.dealname || contactObj?.name || (t.queueNames || [])[0] || '';
+                        const isRemTab = reminderFilterTab === 'reminders';
+
+                        return (
+                          <div
+                            key={`${reminderFilterTab}-${t.id}`}
+                            onClick={() => {
+                              setShowReminderMenu(false);
+                              if (onSelectTask) onSelectTask(t);
+                              else if (onOpenTasks) onOpenTasks(isRemTab ? 'due_today' : 'overdue');
+                            }}
+                            className={`px-4 py-2.5 transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
+                              isRemTab ? 'hover:bg-amber-50/50' : 'hover:bg-rose-50/40'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              {isRemTab
+                                ? <Clock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                                : <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="text-xs font-bold text-slate-900 truncate">{t.subject}</div>
+                                {contextLabel && (
+                                  <div className="text-[11px] font-bold text-emerald-700 truncate">
+                                    {contextLabel}
+                                  </div>
+                                )}
+                                <div className={`text-[10px] font-semibold ${isRemTab ? 'text-amber-700' : 'text-rose-600'}`}>
+                                  {isRemTab && t.reminderAt
+                                    ? `${t.reminderLabel || 'Reminder'} • ${formatDateTime(t.reminderAt)}`
+                                    : (t.dueDate ? `Due ${formatDateTime(t.dueDate)}` : 'No due date')}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                              {dealObj?.platformThreadUrl && (
+                                <a
+                                  href={dealObj.platformThreadUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open Upwork / Thread URL"
+                                  className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              {canEditTasks && onCompleteTask && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCompleteTask(t)}
+                                  title="Mark Completed"
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-600 cursor-pointer transition-colors"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReminderMenu(false);
+                        if (onOpenTasks) onOpenTasks('overdue');
+                      }}
+                      className="text-xs font-extrabold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      View Overdue ({overdueList.length}) →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReminderMenu(false);
+                        if (onOpenTasks) onOpenTasks('all');
+                      }}
+                      className="text-xs font-extrabold text-[#00A389] hover:underline cursor-pointer"
+                    >
+                      All Tasks →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Logout Action */}
           <button

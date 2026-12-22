@@ -46,6 +46,8 @@ import { resolveStageName } from '../../utils/stageResolver';
 import { formatDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
+import SearchableDropdown from '../common/SearchableDropdown';
+import { resolveDealDependentFields, validateDealDependentFields } from '../../utils/dealConditionalRules';
 
 const DEAL_TABLE_COLUMNS = [
   { id: 'dealname', label: 'Deal Name', defaultVisible: true, pinned: true, description: 'Deal title and HubSpot Deal ID' },
@@ -60,7 +62,12 @@ const DEAL_TABLE_COLUMNS = [
   { id: 'closedate', label: 'Close Date', defaultVisible: false, description: 'Projected deal close date' },
   { id: 'hubspot_owner_id', label: 'Deal Owner', defaultVisible: false, description: 'Assigned HubSpot CRM owner' },
   { id: 'dealtype', label: 'Deal Type', defaultVisible: false, description: 'New Business or Existing Business' },
-  { id: 'hs_priority', label: 'Priority', defaultVisible: false, description: 'Deal priority level (High, Medium, Low)' }
+  { id: 'hs_priority', label: 'Priority', defaultVisible: false, description: 'Deal priority level (High, Medium, Low)' },
+  { id: 'service_line', label: 'Service Line', defaultVisible: false, description: 'HubSpot Service Line property' },
+  { id: 'engagement_type', label: 'Engagement Type', defaultVisible: false, description: 'Fixed Price, Hourly, or Retainer' },
+  { id: 'lost_reason_category', label: 'Lost Reason Category', defaultVisible: false, description: 'Categorized Closed Lost reason' },
+  { id: 'delivery_date', label: 'Delivery Date', defaultVisible: false, description: 'Client delivery completion date' },
+  { id: 'project_start_date', label: 'Project Start Date', defaultVisible: false, description: 'Client delivery start date' }
 ];
 
 const getDefaultCloseDate = () => {
@@ -95,6 +102,8 @@ export default function DealsView({
   const canEdit = can('edit', 'deals');
   const canDelete = can('delete', 'deals');
   const canEditHandlers = can('editHandlers', 'deals');
+  const canCreateContact = can('create', 'contacts');
+  const canCreateCompany = can('create', 'companies');
   const {
     visibleColumnIds,
     visibleColumns,
@@ -157,6 +166,45 @@ export default function DealsView({
     { value: 'Dribble', label: 'Dribble' },
     { value: 'Old Client', label: 'Old Client' }
   ]);
+  const [dealServiceLines, setDealServiceLines] = useState([
+    { value: 'HubSpot', label: 'HubSpot' },
+    { value: 'Shopify', label: 'Shopify' },
+    { value: 'Wix', label: 'Wix' },
+    { value: 'Webflow', label: 'Webflow' },
+    { value: 'Squarespace', label: 'Squarespace' },
+    { value: 'WordPress', label: 'WordPress' },
+    { value: 'Custom Development', label: 'Custom Development' },
+    { value: 'Mobile App', label: 'Mobile App' },
+    { value: 'SEO and Marketing', label: 'SEO and Marketing' },
+    { value: 'Design', label: 'Design' }
+  ]);
+  const [dealEngagementTypes, setDealEngagementTypes] = useState([
+    { value: 'Fixed Price', label: 'Fixed Price' },
+    { value: 'Hourly', label: 'Hourly' },
+    { value: 'Retainer', label: 'Retainer' }
+  ]);
+  const [dealLostReasonCategories, setDealLostReasonCategories] = useState([
+    { value: 'No Response', label: 'No Response' },
+    { value: 'Price', label: 'Price' },
+    { value: 'Timing', label: 'Timing' },
+    { value: 'Chose Competitor', label: 'Chose Competitor' },
+    { value: 'Not a Fit', label: 'Not a Fit' },
+    { value: 'Scope Changed', label: 'Scope Changed' }
+  ]);
+
+  const ownerDropdownOptions = useMemo(
+    () => owners.map(o => ({
+      value: String(o.id),
+      label: o.name || `${o.firstName || ''} ${o.lastName || ''}`.trim() || o.email || `Owner #${o.id}`,
+      sublabel: o.email || ''
+    })),
+    [owners]
+  );
+
+  const clientEmailConfirmedOptions = [
+    { value: 'true', label: 'Yes' },
+    { value: 'false', label: 'No' }
+  ];
 
   const defaultLeadSourceValue = useMemo(() => {
     const match = (dealLeadSources || []).find(
@@ -192,6 +240,15 @@ export default function DealsView({
           }
           if (Array.isArray(propData.dealLeadSources) && propData.dealLeadSources.length > 0) {
             setDealLeadSources(propData.dealLeadSources);
+          }
+          if (Array.isArray(propData.dealServiceLines) && propData.dealServiceLines.length > 0) {
+            setDealServiceLines(propData.dealServiceLines);
+          }
+          if (Array.isArray(propData.dealEngagementTypes) && propData.dealEngagementTypes.length > 0) {
+            setDealEngagementTypes(propData.dealEngagementTypes);
+          }
+          if (Array.isArray(propData.dealLostReasonCategories) && propData.dealLostReasonCategories.length > 0) {
+            setDealLostReasonCategories(propData.dealLostReasonCategories);
           }
         }
 
@@ -647,26 +704,36 @@ export default function DealsView({
     assigned_to: '',
     deal_lead_source: [],
     dealtype: '',
-    hs_priority: ''
+    hs_priority: '',
+    service_line: '',
+    platform_thread_url: '',
+    engagement_type: '',
+    lost_reason_category: '',
+    closed_lost_reason: '',
+    delivery_date: '',
+    client_email_confirmed: '',
+    project_start_date: '',
+    last_client_reply_date: ''
   });
   const [deletingDeal, setDeletingDeal] = useState(null);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
+  const toDateInputValue = (val) => {
+    if (!val) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(val).trim())) return String(val).trim();
+    try {
+      const d = new Date(val);
+      return !isNaN(d.getTime()) ? d.toISOString().split('T')[0] : '';
+    } catch {
+      return '';
+    }
+  };
+
   const handleStartEditDeal = (d) => {
     const pipeId = d.pipeline || activePipelines[0]?.id || 'default';
     const stageId = d.dealstage || activePipelines[0]?.stages[0]?.id || 'appointmentscheduled';
-    let formattedCloseDate = '';
-    if (d.closedate) {
-      try {
-        const cd = new Date(d.closedate);
-        if (!isNaN(cd.getTime())) {
-          formattedCloseDate = cd.toISOString().split('T')[0];
-        }
-      } catch {
-        formattedCloseDate = d.closedate;
-      }
-    }
+    const formattedCloseDate = toDateInputValue(d.closedate);
     const existingLeadSources = d.hubspot_lead_source
       ? String(d.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean)
       : [];
@@ -681,13 +748,22 @@ export default function DealsView({
       dealstage: stageId,
       amount: d.amount || '',
       closedate: formattedCloseDate,
-      hubspot_owner_id: d.hubspot_owner_id || '',
+      hubspot_owner_id: d.hubspot_owner_id || '__NONE__',
       assigned_user_id: initialHandlerIds[0] || '',
       assigned_user_ids: initialHandlerIds,
       assigned_to: d.assigned_to || '',
       deal_lead_source: existingLeadSources,
       dealtype: d.dealtype || '',
-      hs_priority: d.hs_priority || ''
+      hs_priority: d.hs_priority || '',
+      service_line: d.service_line || '',
+      platform_thread_url: d.platform_thread_url || '',
+      engagement_type: d.engagement_type || '',
+      lost_reason_category: d.lost_reason_category || '',
+      closed_lost_reason: d.closed_lost_reason || '',
+      delivery_date: toDateInputValue(d.delivery_date),
+      client_email_confirmed: d.client_email_confirmed || '',
+      project_start_date: toDateInputValue(d.project_start_date),
+      last_client_reply_date: toDateInputValue(d.last_client_reply_date)
     });
     setActionError('');
     setActionSuccess('');
@@ -706,6 +782,13 @@ export default function DealsView({
   const handleSaveDealEdit = async (e) => {
     e.preventDefault();
     if (!editingDeal || !editDealData.dealname.trim()) return;
+
+    const editDependentFields = resolveDealDependentFields(editDealData.pipeline, editDealData.dealstage, activePipelines);
+    const depCheck = validateDealDependentFields(editDealData, editDependentFields);
+    if (!depCheck.valid) {
+      setActionError(depCheck.errorMessage);
+      return;
+    }
 
     setIsSubmitting(true);
     setActionError('');
@@ -732,7 +815,16 @@ export default function DealsView({
         hubspot_owner_id: editDealData.hubspot_owner_id || '',
         deal_lead_source: editDealData.deal_lead_source,
         dealtype: editDealData.dealtype || '',
-        hs_priority: editDealData.hs_priority || ''
+        hs_priority: editDealData.hs_priority || '',
+        service_line: editDealData.service_line || '',
+        platform_thread_url: editDealData.platform_thread_url?.trim() || '',
+        engagement_type: editDealData.engagement_type || '',
+        lost_reason_category: editDealData.lost_reason_category || '',
+        closed_lost_reason: editDealData.closed_lost_reason?.trim() || '',
+        delivery_date: editDealData.delivery_date || '',
+        client_email_confirmed: editDealData.client_email_confirmed || '',
+        project_start_date: editDealData.project_start_date || '',
+        last_client_reply_date: editDealData.last_client_reply_date || ''
       };
 
       if (canEditHandlers) {
@@ -822,6 +914,37 @@ export default function DealsView({
     }
   };
 
+  const buildInitialNewDealState = (targetPipeline, targetStage) => ({
+    dealname: '',
+    pipeline: targetPipeline?.id || '2741596885',
+    dealstage: targetStage || targetPipeline?.stages?.[0]?.id || '4657038050',
+    amount: '',
+    closedate: getDefaultCloseDate(),
+    hubspot_owner_id: defaultOwnerId || '',
+    assigned_user_id: currentUserId ? String(currentUserId) : '',
+    assigned_user_ids: currentUserId ? [currentUserId] : [],
+    deal_lead_source: [defaultLeadSourceValue],
+    dealtype: '',
+    hs_priority: '',
+    service_line: '',
+    platform_thread_url: '',
+    engagement_type: '',
+    lost_reason_category: '',
+    closed_lost_reason: '',
+    delivery_date: '',
+    client_email_confirmed: '',
+    project_start_date: '',
+    last_client_reply_date: '',
+    contactId: '',
+    addContactTimeline: true,
+    companyId: '',
+    companyName: '',
+    companyDomain: '',
+    addCompanyTimeline: true,
+    lineItem: '',
+    quantity: 0
+  });
+
   // Form state for creating a new deal matching HubSpot Screenshot 3 (Upwork as permanent default pipeline)
   const [newDealData, setNewDealData] = useState({
     dealname: '',
@@ -835,6 +958,15 @@ export default function DealsView({
     deal_lead_source: ['Upwork'],
     dealtype: '',
     hs_priority: '',
+    service_line: '',
+    platform_thread_url: '',
+    engagement_type: '',
+    lost_reason_category: '',
+    closed_lost_reason: '',
+    delivery_date: '',
+    client_email_confirmed: '',
+    project_start_date: '',
+    last_client_reply_date: '',
     contactId: '',
     addContactTimeline: true,
     companyId: '',
@@ -894,6 +1026,8 @@ export default function DealsView({
   const [isCreatingContact, setIsCreatingContact] = useState(false);
   const [quickContactError, setQuickContactError] = useState('');
   const [createdContacts, setCreatedContacts] = useState([]);
+  const [remoteSearchedContacts, setRemoteSearchedContacts] = useState([]);
+  const [isSearchingContacts, setIsSearchingContacts] = useState(false);
   const contactSelectRef = useRef(null);
 
   // Company selection & creation state
@@ -1044,12 +1178,65 @@ export default function DealsView({
     }
   };
 
-  // Merge prop contacts with any newly created contacts in this session
+  // Debounced live HubSpot search for contacts in Create Deal picker (handles 6,000+ contacts)
+  useEffect(() => {
+    const q = contactSearchText.trim();
+    if (!isContactDropdownOpen || q.length < 2) {
+      setIsSearchingContacts(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsSearchingContacts(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/contacts?scope=association&search=${encodeURIComponent(q)}&limit=30`,
+          { headers: getAuthHeaders(), signal: controller.signal }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.contacts)) {
+            setRemoteSearchedContacts(prev => {
+              const merged = [...data.contacts, ...prev];
+              const seen = new Set();
+              return merged.filter(item => {
+                const key = String(item.id);
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+              }).slice(0, 100);
+            });
+          }
+        }
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          console.warn('Contact association search warning:', err.message);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearchingContacts(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isContactDropdownOpen, contactSearchText]);
+
+  // Merge prop contacts, session-created contacts, and live HubSpot search matches
   const allAvailableContacts = useMemo(() => {
-    const existingIds = new Set(contacts.map(c => String(c.id)));
-    const extra = createdContacts.filter(c => !existingIds.has(String(c.id)));
-    return [...extra, ...contacts];
-  }, [contacts, createdContacts]);
+    const seen = new Set();
+    const combined = [...createdContacts, ...remoteSearchedContacts, ...contacts];
+    return combined.filter(c => {
+      const id = String(c?.id || '');
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }, [contacts, createdContacts, remoteSearchedContacts]);
 
   // Close contact dropdown on click outside
   useEffect(() => {
@@ -1187,27 +1374,7 @@ export default function DealsView({
     setShowCreateModal(false);
     const targetPipeline = defaultUpworkPipeline;
     const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
-    setNewDealData({
-      dealname: '',
-      pipeline: targetPipeline?.id || '2741596885',
-      dealstage: targetStage,
-      amount: '',
-      closedate: getDefaultCloseDate(),
-      hubspot_owner_id: defaultOwnerId,
-      assigned_user_id: currentUserId ? String(currentUserId) : '',
-      assigned_user_ids: currentUserId ? [currentUserId] : [],
-      deal_lead_source: [defaultLeadSourceValue],
-      dealtype: '',
-      hs_priority: '',
-      contactId: '',
-      addContactTimeline: true,
-      companyId: '',
-      companyName: '',
-      companyDomain: '',
-      addCompanyTimeline: true,
-      lineItem: '',
-      quantity: 0
-    });
+    setNewDealData(buildInitialNewDealState(targetPipeline, targetStage));
     setContactSearchText('');
     setIsContactDropdownOpen(false);
     setIsQuickCreateOpen(false);
@@ -1401,6 +1568,13 @@ export default function DealsView({
       return;
     }
 
+    const createDependentFields = resolveDealDependentFields(newDealData.pipeline, newDealData.dealstage, activePipelines);
+    const depCheck = validateDealDependentFields(newDealData, createDependentFields);
+    if (!depCheck.valid) {
+      setCreateErrorMsg(depCheck.errorMessage);
+      return;
+    }
+
     setIsSubmitting(true);
     setCreateErrorMsg('');
     setCreateSuccessMsg('');
@@ -1454,6 +1628,15 @@ export default function DealsView({
           deal_lead_source: newDealData.deal_lead_source || [],
           dealtype: newDealData.dealtype || null,
           hs_priority: newDealData.hs_priority || null,
+          service_line: newDealData.service_line || null,
+          platform_thread_url: newDealData.platform_thread_url?.trim() || null,
+          engagement_type: newDealData.engagement_type || null,
+          lost_reason_category: newDealData.lost_reason_category || null,
+          closed_lost_reason: newDealData.closed_lost_reason?.trim() || null,
+          delivery_date: newDealData.delivery_date || null,
+          client_email_confirmed: newDealData.client_email_confirmed || null,
+          project_start_date: newDealData.project_start_date || null,
+          last_client_reply_date: newDealData.last_client_reply_date || null,
           contactId: newDealData.contactId || null,
           companyId: companyId || null
         })
@@ -1476,27 +1659,7 @@ export default function DealsView({
         setCreateSuccessMsg('Deal created successfully! Form reset for next deal.');
         const targetPipeline = defaultUpworkPipeline;
         const targetStage = targetPipeline?.stages[0]?.id || '4657038050';
-        setNewDealData({
-          dealname: '',
-          pipeline: targetPipeline?.id || '2741596885',
-          dealstage: targetStage,
-          amount: '',
-          closedate: getDefaultCloseDate(),
-          hubspot_owner_id: defaultOwnerId,
-          assigned_user_id: currentUserId ? String(currentUserId) : '',
-          assigned_user_ids: currentUserId ? [currentUserId] : [],
-          deal_lead_source: [defaultLeadSourceValue],
-          dealtype: '',
-          hs_priority: '',
-          contactId: '',
-          addContactTimeline: true,
-          companyId: '',
-          companyName: '',
-          companyDomain: '',
-          addCompanyTimeline: true,
-          lineItem: '',
-          quantity: 0
-        });
+        setNewDealData(buildInitialNewDealState(targetPipeline, targetStage));
         setContactSearchText('');
         setCompanySearchText('');
         if (!dealData.formattedDeal && onRefreshDeals) onRefreshDeals();
@@ -1533,6 +1696,124 @@ export default function DealsView({
     }
     return list;
   }, [teamMembers, currentUserId]);
+
+  const renderDependentFieldInput = (field, formState, setFormState) => {
+    const val = formState[field.key] ?? '';
+    const updateField = (nextVal) => setFormState(prev => ({ ...prev, [field.key]: nextVal }));
+
+    switch (field.key) {
+      case 'service_line':
+        return (
+          <SearchableDropdown
+            options={dealServiceLines}
+            value={val}
+            onChange={updateField}
+            emptyOption={{ value: '', label: '-- Select Service Line --' }}
+            placeholder="Select service line"
+          />
+        );
+      case 'engagement_type':
+        return (
+          <SearchableDropdown
+            options={dealEngagementTypes}
+            value={val}
+            onChange={updateField}
+            emptyOption={{ value: '', label: '-- Select Engagement Type --' }}
+            placeholder="Select engagement type"
+          />
+        );
+      case 'lost_reason_category':
+        return (
+          <SearchableDropdown
+            options={dealLostReasonCategories}
+            value={val}
+            onChange={updateField}
+            emptyOption={{ value: '', label: '-- Select Lost Reason Category --' }}
+            placeholder="Select lost reason"
+          />
+        );
+      case 'client_email_confirmed':
+        return (
+          <SearchableDropdown
+            options={clientEmailConfirmedOptions}
+            value={val}
+            onChange={updateField}
+            emptyOption={{ value: '', label: '-- Select --' }}
+            placeholder="Select Yes / No"
+          />
+        );
+      case 'platform_thread_url':
+        return (
+          <input
+            type="url"
+            placeholder="https://..."
+            value={val}
+            onChange={(e) => updateField(e.target.value)}
+            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+          />
+        );
+      case 'amount':
+        return (
+          <input
+            type="number"
+            step="any"
+            placeholder="0"
+            value={val}
+            onChange={(e) => updateField(e.target.value)}
+            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+          />
+        );
+      case 'delivery_date':
+      case 'project_start_date':
+        return (
+          <input
+            type="date"
+            value={val}
+            onChange={(e) => updateField(e.target.value)}
+            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  const renderDependentPropertiesBox = (formState, setFormState, dependentFields) => {
+    if (!dependentFields || dependentFields.length === 0) return null;
+    const depStatus = validateDealDependentFields(formState, dependentFields);
+
+    return (
+      <div className="p-3.5 rounded-xl border border-slate-300 bg-slate-50/70 space-y-3 animate-fade-in">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+            <span>Dependent properties</span>
+            <span
+              className="text-slate-400"
+              title="Shown automatically based on the selected Pipeline and Deal Stage"
+            >
+              <Info className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          {!depStatus.valid && (
+            <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+              Required for this stage
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          {dependentFields.map((field) => (
+            <div key={field.key}>
+              <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                {field.label}{field.required ? ' *' : ''}
+              </label>
+              {renderDependentFieldInput(field, formState, setFormState)}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   const renderHandlerSelector = (selectedIds = [], onUpdateIds, helperText = null) => {
     const normalizedIds = (selectedIds || []).map(Number).filter(Boolean);
@@ -2245,6 +2526,36 @@ export default function DealsView({
                             </td>
                           );
                         }
+                        case 'service_line':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {d.service_line || <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'engagement_type':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {d.engagement_type || <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'lost_reason_category':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {d.lost_reason_category || <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'delivery_date':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {d.delivery_date ? formatDate(d.delivery_date) : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
+                        case 'project_start_date':
+                          return (
+                            <td key={colId} className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {d.project_start_date ? formatDate(d.project_start_date) : <span className="text-slate-300">—</span>}
+                            </td>
+                          );
                         default:
                           return null;
                       }
@@ -2491,19 +2802,29 @@ export default function DealsView({
                     </div>
                   </div>
 
-                  {/* 4. Amount */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                      Amount
-                    </label>
-                    <input
-                      type="number"
-                      placeholder=""
-                      value={newDealData.amount}
-                      onChange={(e) => setNewDealData({ ...newDealData, amount: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
-                    />
-                  </div>
+                  {/* Dependent properties triggered by Deal Stage */}
+                  {renderDependentPropertiesBox(
+                    newDealData,
+                    setNewDealData,
+                    resolveDealDependentFields(newDealData.pipeline, newDealData.dealstage, activePipelines)
+                  )}
+
+                  {/* 4. Amount (Hidden when Amount * is already shown inside Dependent properties) */}
+                  {!resolveDealDependentFields(newDealData.pipeline, newDealData.dealstage, activePipelines).some(f => f.key === 'amount') && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                        Amount
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder=""
+                        value={newDealData.amount}
+                        onChange={(e) => setNewDealData({ ...newDealData, amount: e.target.value })}
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+                      />
+                    </div>
+                  )}
 
                   {/* 5. Close date */}
                   <div>
@@ -2525,21 +2846,13 @@ export default function DealsView({
                     <label className="block text-xs font-bold text-slate-800 mb-1.5">
                       Deal owner
                     </label>
-                    <div className="relative">
-                      <select
-                        value={newDealData.hubspot_owner_id}
-                        onChange={(e) => setNewDealData({ ...newDealData, hubspot_owner_id: e.target.value })}
-                        className="w-full appearance-none px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all cursor-pointer text-xs sm:text-sm pr-9"
-                      >
-                        <option value="__NONE__">No owner (Unassigned)</option>
-                        {owners.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name || `${o.firstName || ''} ${o.lastName || ''}`.trim() || o.email} {o.email ? `(${o.email})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
+                    <SearchableDropdown
+                      options={ownerDropdownOptions}
+                      value={newDealData.hubspot_owner_id}
+                      onChange={(val) => setNewDealData(prev => ({ ...prev, hubspot_owner_id: val }))}
+                      emptyOption={{ value: '__NONE__', label: 'No owner (Unassigned)' }}
+                      placeholder="Select deal owner"
+                    />
                   </div>
 
                   {/* 6b. Deal Handled By (Creator pre-assigned + Multi-Select Co-Handlers) */}
@@ -2781,16 +3094,23 @@ export default function DealsView({
                                 <span>No Contact (Skip association)</span>
                               </button>
 
-                              {filteredModalContacts.length === 0 ? (
+                              {isSearchingContacts ? (
+                                <div className="py-3 px-3 text-center text-slate-500 flex items-center justify-center gap-2">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00A389]" />
+                                  <span>Searching HubSpot contacts...</span>
+                                </div>
+                              ) : filteredModalContacts.length === 0 ? (
                                 <div className="py-3 px-3 text-center space-y-2">
                                   <div className="text-slate-500">No contact found</div>
-                                  <button
-                                    type="button"
-                                    onClick={() => openQuickCreate(contactSearchText)}
-                                    className="px-3 py-1.5 rounded-full bg-[#00A389] text-white text-xs font-bold hover:bg-[#008f77] mx-auto cursor-pointer"
-                                  >
-                                    + Create & Link Contact
-                                  </button>
+                                  {canCreateContact && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openQuickCreate(contactSearchText)}
+                                      className="px-3 py-1.5 rounded-full bg-[#00A389] text-white text-xs font-bold hover:bg-[#008f77] mx-auto cursor-pointer"
+                                    >
+                                      + Create & Link Contact
+                                    </button>
+                                  )}
                                 </div>
                               ) : (
                                 filteredModalContacts.map((c) => (
@@ -2815,15 +3135,17 @@ export default function DealsView({
                                 ))
                               )}
 
-                              <div className="pt-1 mt-1 border-t border-slate-100">
-                                <button
-                                  type="button"
-                                  onClick={() => openQuickCreate(contactSearchText)}
-                                  className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-bold text-[#00A389] hover:bg-[#00A389]/10 cursor-pointer"
-                                >
-                                  + Create New Contact
-                                </button>
-                              </div>
+                              {canCreateContact && (
+                                <div className="pt-1 mt-1 border-t border-slate-100">
+                                  <button
+                                    type="button"
+                                    onClick={() => openQuickCreate(contactSearchText)}
+                                    className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-bold text-[#00A389] hover:bg-[#00A389]/10 cursor-pointer"
+                                  >
+                                    + Create New Contact
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2978,13 +3300,15 @@ export default function DealsView({
                               {filteredModalCompanies.length === 0 ? (
                                 <div className="py-3 px-3 text-center space-y-2">
                                   <div className="text-slate-500">No company found</div>
-                                  <button
-                                    type="button"
-                                    onClick={() => openQuickCreateCompany(companySearchText)}
-                                    className="px-3 py-1.5 rounded-full bg-[#00A389] text-white text-xs font-bold hover:bg-[#008f77] mx-auto cursor-pointer"
-                                  >
-                                    + Create & Link Company
-                                  </button>
+                                  {canCreateCompany && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openQuickCreateCompany(companySearchText)}
+                                      className="px-3 py-1.5 rounded-full bg-[#00A389] text-white text-xs font-bold hover:bg-[#008f77] mx-auto cursor-pointer"
+                                    >
+                                      + Create & Link Company
+                                    </button>
+                                  )}
                                 </div>
                               ) : (
                                 filteredModalCompanies.map((c) => (
@@ -3014,15 +3338,17 @@ export default function DealsView({
                                 ))
                               )}
 
-                              <div className="pt-1 mt-1 border-t border-slate-100">
-                                <button
-                                  type="button"
-                                  onClick={() => openQuickCreateCompany(companySearchText)}
-                                  className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-bold text-[#00A389] hover:bg-[#00A389]/10 cursor-pointer"
-                                >
-                                  + Create New Company
-                                </button>
-                              </div>
+                              {canCreateCompany && (
+                                <div className="pt-1 mt-1 border-t border-slate-100">
+                                  <button
+                                    type="button"
+                                    onClick={() => openQuickCreateCompany(companySearchText)}
+                                    className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-bold text-[#00A389] hover:bg-[#00A389]/10 cursor-pointer"
+                                  >
+                                    + Create New Company
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -3087,7 +3413,9 @@ export default function DealsView({
             {/* Fixed Drawer Footer matching Screenshot 3 */}
             <div className="px-6 py-4 border-t border-slate-200 bg-white flex items-center gap-2.5 shrink-0">
               {(() => {
-                const isBlocked = !newDealData.dealname.trim() || isSubmitting;
+                const createDependentFields = resolveDealDependentFields(newDealData.pipeline, newDealData.dealstage, activePipelines);
+                const depStatus = validateDealDependentFields(newDealData, createDependentFields);
+                const isBlocked = !newDealData.dealname.trim() || !depStatus.valid || isSubmitting;
                 return (
                   <>
                     <button
@@ -3215,19 +3543,29 @@ export default function DealsView({
                   </div>
                 </div>
 
+                {/* Stage-Dependent Properties in Edit Deal */}
+                {renderDependentPropertiesBox(
+                  editDealData,
+                  setEditDealData,
+                  resolveDealDependentFields(editDealData.pipeline, editDealData.dealstage, activePipelines)
+                )}
+
                 <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1">
-                      Amount ($)
-                    </label>
-                    <input
-                      type="number"
-                      placeholder="e.g. 5000"
-                      value={editDealData.amount}
-                      onChange={(e) => setEditDealData({ ...editDealData, amount: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all"
-                    />
-                  </div>
+                  {!resolveDealDependentFields(editDealData.pipeline, editDealData.dealstage, activePipelines).some(f => f.key === 'amount') && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        Amount ($)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="e.g. 5000"
+                        value={editDealData.amount}
+                        onChange={(e) => setEditDealData({ ...editDealData, amount: e.target.value })}
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all"
+                      />
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-bold text-slate-800 mb-1">
@@ -3247,18 +3585,13 @@ export default function DealsView({
                     <label className="block text-xs font-bold text-slate-800 mb-1">
                       Deal Owner
                     </label>
-                    <select
+                    <SearchableDropdown
+                      options={ownerDropdownOptions}
                       value={editDealData.hubspot_owner_id}
-                      onChange={(e) => setEditDealData({ ...editDealData, hubspot_owner_id: e.target.value })}
-                      className="w-full px-2.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all cursor-pointer text-xs"
-                    >
-                      <option value="">No Owner (Unassigned)</option>
-                      {owners.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.name || o.email}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setEditDealData(prev => ({ ...prev, hubspot_owner_id: val }))}
+                      emptyOption={{ value: '__NONE__', label: 'No owner' }}
+                      placeholder="Select owner"
+                    />
                   </div>
 
                   <div>
@@ -3364,6 +3697,63 @@ export default function DealsView({
                   </div>
                 )}
 
+                {/* Additional Stage & Delivery Details (excluding fields already in Dependent properties above) */}
+                {(() => {
+                  const activeDepKeys = new Set(
+                    resolveDealDependentFields(editDealData.pipeline, editDealData.dealstage, activePipelines).map(f => f.key)
+                  );
+                  const optionalEditFields = [
+                    { key: 'service_line', label: 'Service Line' },
+                    { key: 'platform_thread_url', label: 'Platform Thread URL' },
+                    { key: 'engagement_type', label: 'Engagement Type' },
+                    { key: 'lost_reason_category', label: 'Lost Reason Category' },
+                    { key: 'client_email_confirmed', label: 'Client Email Confirmed' },
+                    { key: 'project_start_date', label: 'Project Start Date' },
+                    { key: 'delivery_date', label: 'Delivery Date' }
+                  ].filter(f => !activeDepKeys.has(f.key));
+
+                  return (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Additional Deal Properties
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {optionalEditFields.map((field) => (
+                          <div key={field.key} className={field.key === 'platform_thread_url' ? 'sm:col-span-2' : ''}>
+                            <label className="block text-xs font-bold text-slate-800 mb-1">
+                              {field.label}
+                            </label>
+                            {renderDependentFieldInput(field, editDealData, setEditDealData)}
+                          </div>
+                        ))}
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
+                            Last Client Reply Date
+                          </label>
+                          <input
+                            type="date"
+                            value={editDealData.last_client_reply_date}
+                            onChange={(e) => setEditDealData(prev => ({ ...prev, last_client_reply_date: e.target.value }))}
+                            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
+                            Closed Lost Reason
+                          </label>
+                          <textarea
+                            rows={2}
+                            placeholder="Optional notes on lost reason..."
+                            value={editDealData.closed_lost_reason}
+                            onChange={(e) => setEditDealData(prev => ({ ...prev, closed_lost_reason: e.target.value }))}
+                            className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div className="pt-2 flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -3425,6 +3815,63 @@ export default function DealsView({
                 <p className="text-slate-600 leading-relaxed">
                   Are you sure you want to delete deal <strong className="text-slate-900">{deletingDeal.dealname}</strong> from HubSpot CRM? This action cannot be undone.
                 </p>
+
+                {/* Additional Stage & Delivery Details (excluding fields already in Dependent properties above) */}
+                {(() => {
+                  const activeDepKeys = new Set(
+                    resolveDealDependentFields(editDealData.pipeline, editDealData.dealstage, activePipelines).map(f => f.key)
+                  );
+                  const optionalEditFields = [
+                    { key: 'service_line', label: 'Service Line' },
+                    { key: 'platform_thread_url', label: 'Platform Thread URL' },
+                    { key: 'engagement_type', label: 'Engagement Type' },
+                    { key: 'lost_reason_category', label: 'Lost Reason Category' },
+                    { key: 'client_email_confirmed', label: 'Client Email Confirmed' },
+                    { key: 'project_start_date', label: 'Project Start Date' },
+                    { key: 'delivery_date', label: 'Delivery Date' }
+                  ].filter(f => !activeDepKeys.has(f.key));
+
+                  return (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Additional Deal Properties
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {optionalEditFields.map((field) => (
+                          <div key={field.key} className={field.key === 'platform_thread_url' ? 'sm:col-span-2' : ''}>
+                            <label className="block text-xs font-bold text-slate-800 mb-1">
+                              {field.label}
+                            </label>
+                            {renderDependentFieldInput(field, editDealData, setEditDealData)}
+                          </div>
+                        ))}
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
+                            Last Client Reply Date
+                          </label>
+                          <input
+                            type="date"
+                            value={editDealData.last_client_reply_date}
+                            onChange={(e) => setEditDealData(prev => ({ ...prev, last_client_reply_date: e.target.value }))}
+                            className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
+                            Closed Lost Reason
+                          </label>
+                          <textarea
+                            rows={2}
+                            placeholder="Optional notes on lost reason..."
+                            value={editDealData.closed_lost_reason}
+                            onChange={(e) => setEditDealData(prev => ({ ...prev, closed_lost_reason: e.target.value }))}
+                            className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00A389]/20 focus:border-[#00A389] transition-all text-xs sm:text-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="pt-2 flex items-center justify-end gap-2">
                   <button
@@ -3648,6 +4095,84 @@ export default function DealsView({
                     </div>
                   </div>
                 </div>
+
+                {/* Stage-Specific & Delivery Properties (About This Deal) */}
+                {(selectedDeal.service_line ||
+                  selectedDeal.platform_thread_url ||
+                  selectedDeal.engagement_type ||
+                  selectedDeal.lost_reason_category ||
+                  selectedDeal.closed_lost_reason ||
+                  selectedDeal.last_client_reply_date ||
+                  selectedDeal.delivery_date ||
+                  selectedDeal.project_start_date ||
+                  selectedDeal.client_email_confirmed) && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {selectedDeal.service_line && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Service Line</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedDeal.service_line}</div>
+                      </div>
+                    )}
+                    {selectedDeal.engagement_type && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Engagement Type</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedDeal.engagement_type}</div>
+                      </div>
+                    )}
+                    {selectedDeal.platform_thread_url && (
+                      <div className="sm:col-span-2">
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Platform Thread URL</div>
+                        <a
+                          href={selectedDeal.platform_thread_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-xs text-[#0091ae] hover:underline break-all inline-flex items-center gap-1 mt-0.5"
+                        >
+                          <span>{selectedDeal.platform_thread_url}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      </div>
+                    )}
+                    {selectedDeal.lost_reason_category && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Lost Reason Category</div>
+                        <div className="font-bold text-xs text-rose-700 mt-0.5">{selectedDeal.lost_reason_category}</div>
+                      </div>
+                    )}
+                    {selectedDeal.closed_lost_reason && (
+                      <div className="sm:col-span-2">
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Closed Lost Reason</div>
+                        <div className="font-medium text-xs text-slate-700 mt-0.5 whitespace-pre-wrap">{selectedDeal.closed_lost_reason}</div>
+                      </div>
+                    )}
+                    {selectedDeal.client_email_confirmed && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Client Email Confirmed</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">
+                          {selectedDeal.client_email_confirmed === 'true' ? 'Yes' : 'No'}
+                        </div>
+                      </div>
+                    )}
+                    {selectedDeal.project_start_date && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Project Start Date</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.project_start_date)}</div>
+                      </div>
+                    )}
+                    {selectedDeal.delivery_date && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Delivery Date</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.delivery_date)}</div>
+                      </div>
+                    )}
+                    {selectedDeal.last_client_reply_date && (
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Last Client Reply Date</div>
+                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.last_client_reply_date)}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Created Date & Time */}
                 {selectedDeal.createdate && (

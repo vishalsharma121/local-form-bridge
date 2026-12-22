@@ -3,6 +3,7 @@ import {
   Users,
   Building2,
   Briefcase,
+  CheckSquare,
   ShieldAlert,
   Activity,
   RotateCw,
@@ -19,7 +20,7 @@ import { Link } from 'react-router-dom';
 import StarkEdgeLogo from '../StarkEdgeLogo';
 import { useAuth } from '../../context/AuthContext';
 
-export default function Sidebar({ activeTab, setActiveTab, contactsCount, companiesCount, dealsCount, errorLogsCount, retryQueueCount, onLogout, isMobileOpen, setIsMobileOpen, initialLoading }) {
+export default function Sidebar({ activeTab, setActiveTab, contactsCount, companiesCount, dealsCount, tasksCount, errorLogsCount, retryQueueCount, onLogout, isMobileOpen, setIsMobileOpen, initialLoading }) {
   const { user, isSuperAdmin, logout, can } = useAuth();
 
   const handleLogoutClick = () => {
@@ -57,6 +58,14 @@ export default function Sidebar({ activeTab, setActiveTab, contactsCount, compan
       badge: initialLoading ? '...' : (dealsCount !== undefined ? dealsCount : null),
       badgeColor: 'bg-[#EE3124]/10 text-[#EE3124] border-[#EE3124]/20',
       description: 'Sales Stages'
+    }] : []),
+    ...(can('view', 'tasks') ? [{
+      id: 'tasks',
+      label: 'Tasks & Follow-ups',
+      icon: CheckSquare,
+      badge: initialLoading ? '...' : (tasksCount !== undefined ? tasksCount : null),
+      badgeColor: 'bg-teal-50 text-teal-700 border-teal-200',
+      description: 'HubSpot Tasks'
     }] : [])
   ];
 

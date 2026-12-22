@@ -36,10 +36,18 @@ function invalidateContactsCache() {
 
 const CONTACT_PROPERTIES = [
     'firstname', 'lastname', 'email', 'phone', 'jobtitle',
-    'hubspot_owner_id', 'lifecyclestage', 'hs_lead_status',
+    'hubspot_owner_id', 'old_contact_owner', 'technology', 'leadsource',
+    'service_interested_in', 'lifecyclestage', 'wix_market_place_service',
+    'hs_lead_status', 'select_country', 'hs_marketable_status',
     'subject', 'message', 'lead_source', 'createdate',
     'hs_object_source', 'hs_object_source_label', 'hs_object_source_detail_1'
 ];
+
+function normalizeMultiSelectValue(val) {
+    if (val === undefined || val === null) return '';
+    const list = Array.isArray(val) ? val : String(val).split(';');
+    return list.map(v => String(v).trim()).filter(Boolean).join(';');
+}
 
 const RECORD_SOURCE_LABEL_MAP = {
     CRM_UI: 'CRM UI',
@@ -141,8 +149,15 @@ function formatContactRecord(c, sourcesMap, companyAssocMap = {}, dealAssocMap =
         phone: props.phone || '',
         jobtitle: props.jobtitle || '',
         hubspot_owner_id: props.hubspot_owner_id || '',
+        old_contact_owner: props.old_contact_owner || '',
+        technology: props.technology || '',
+        leadsource: props.leadsource || '',
+        service_interested_in: props.service_interested_in || '',
         lifecyclestage: props.lifecyclestage || 'lead',
+        wix_market_place_service: props.wix_market_place_service || '',
         hs_lead_status: props.hs_lead_status || '',
+        select_country: props.select_country || '',
+        hs_marketable_status: props.hs_marketable_status || '',
         associatedCompanyIds: assocCompIds,
         associatedDealIds: assocDealIds,
         subject: props.subject || '',
@@ -467,7 +482,23 @@ export default async function handler(req, res) {
                 console.log('❌ [API] Unauthorized admin request');
                 return res.status(401).json({ error: 'Unauthorized. Please log in.' });
             }
-            if (!can(auth.user, 'view', 'contacts')) {
+
+            const q = req.query || {};
+            const isAssociationLookup = String(q.scope || '').trim().toLowerCase() === 'association';
+            const canViewContacts = can(auth.user, 'view', 'contacts');
+            const canAssociateContacts =
+                canViewContacts ||
+                can(auth.user, 'view', 'deals') ||
+                can(auth.user, 'create', 'deals') ||
+                can(auth.user, 'edit', 'deals') ||
+                can(auth.user, 'view', 'companies') ||
+                can(auth.user, 'create', 'companies') ||
+                can(auth.user, 'edit', 'companies') ||
+                can(auth.user, 'view', 'tasks') ||
+                can(auth.user, 'create', 'tasks') ||
+                can(auth.user, 'edit', 'tasks');
+
+            if (isAssociationLookup ? !canAssociateContacts : !canViewContacts) {
                 console.log('⚠️ [API] Access restricted to contacts');
                 return res.status(403).json({ error: 'Access restricted to contacts.' });
             }
@@ -478,7 +509,6 @@ export default async function handler(req, res) {
                 return res.status(500).json({ error: MISSING_TOKEN_ERROR });
             }
 
-            const q = req.query || {};
             const hasExplicitPagination = q.page !== undefined || q.limit !== undefined || q.search !== undefined || q.stage !== undefined || q.source !== undefined || q.sort !== undefined || q.recordSource !== undefined;
             const page = Math.max(parseInt(q.page, 10) || 1, 1);
             const limit = Math.min(Math.max(parseInt(q.limit, 10) || (hasExplicitPagination ? 10 : 50), 1), 100);
@@ -493,18 +523,48 @@ export default async function handler(req, res) {
             const sort = String(q.sort || 'newest').trim();
             const startDate = String(q.startDate || '').trim();
             const endDate = String(q.endDate || '').trim();
-            const includeStats = q.includeStats === 'true' || !hasExplicitPagination;
+            const includeStats = !isAssociationLookup && (q.includeStats === 'true' || !hasExplicitPagination);
             const forceRefresh = q.refresh === 'true';
 
             if (forceRefresh) {
                 invalidateContactsCache();
             }
 
-            const cacheKey = JSON.stringify({ page, limit, search, stage, source, recordSources, recordSourceOp, sort, startDate, endDate, includeStats });
+            const cacheKey = JSON.stringify({ isAssociationLookup, page, limit, search, stage, source, recordSources, recordSourceOp, sort, startDate, endDate, includeStats });
             const now = Date.now();
             const cachedEntry = contactsQueryCache.get(cacheKey);
             if (cachedEntry && (now - cachedEntry.time < CONTACTS_CACHE_TTL_MS)) {
                 return res.status(200).json(cachedEntry.payload);
+            }
+
+            if (isAssociationLookup) {
+                const assocData = await searchContactsInHubSpot(token, { page, limit, search, sort: 'newest' });
+                const contacts = (assocData.results || []).map((c) => {
+                    const p = c.properties || {};
+                    const fn = p.firstname || '';
+                    const ln = (p.lastname === '-' ? '' : p.lastname) || '';
+                    return {
+                        id: c.id,
+                        firstname: fn,
+                        lastname: ln,
+                        name: `${fn} ${ln}`.trim() || p.email || 'Lead',
+                        email: p.email || '',
+                        phone: p.phone || ''
+                    };
+                });
+                const payload = {
+                    contacts,
+                    total: assocData.total ?? contacts.length,
+                    page,
+                    limit,
+                    scope: 'association'
+                };
+                if (contactsQueryCache.size >= 60) {
+                    const oldestKey = contactsQueryCache.keys().next().value;
+                    contactsQueryCache.delete(oldestKey);
+                }
+                contactsQueryCache.set(cacheKey, { time: now, payload });
+                return res.status(200).json(payload);
             }
 
             const sourcesMap = await getLeadSourcesMap();
@@ -588,8 +648,14 @@ export default async function handler(req, res) {
                 jobtitle,
                 hubspot_owner_id,
                 ownerId: reqOwnerId,
+                old_contact_owner,
+                technology,
+                leadsource,
+                service_interested_in,
                 lifecyclestage,
+                wix_market_place_service,
                 hs_lead_status,
+                select_country,
                 subject, 
                 message,
                 companyId: reqCompanyId,
@@ -679,6 +745,29 @@ export default async function handler(req, res) {
 
             if (hs_lead_status && String(hs_lead_status).trim()) {
                 properties.hs_lead_status = String(hs_lead_status).trim();
+            }
+
+            const multiSelectFields = {
+                old_contact_owner,
+                technology,
+                service_interested_in
+            };
+            for (const [key, rawVal] of Object.entries(multiSelectFields)) {
+                const normalized = normalizeMultiSelectValue(rawVal);
+                if (normalized) {
+                    properties[key] = normalized;
+                }
+            }
+
+            const singleTextFields = {
+                leadsource,
+                wix_market_place_service,
+                select_country
+            };
+            for (const [key, rawVal] of Object.entries(singleTextFields)) {
+                if (rawVal !== undefined && rawVal !== null && String(rawVal).trim()) {
+                    properties[key] = String(rawVal).trim();
+                }
             }
 
             const requestedOwnerId = hubspot_owner_id || reqOwnerId;
@@ -1332,8 +1421,15 @@ export default async function handler(req, res) {
                 phone: contactProps.phone || properties.phone || '',
                 jobtitle: contactProps.jobtitle || properties.jobtitle || '',
                 hubspot_owner_id: contactProps.hubspot_owner_id || properties.hubspot_owner_id || '',
+                old_contact_owner: contactProps.old_contact_owner || properties.old_contact_owner || '',
+                technology: contactProps.technology || properties.technology || '',
+                leadsource: contactProps.leadsource || properties.leadsource || '',
+                service_interested_in: contactProps.service_interested_in || properties.service_interested_in || '',
                 lifecyclestage: contactProps.lifecyclestage || properties.lifecyclestage || 'lead',
+                wix_market_place_service: contactProps.wix_market_place_service || properties.wix_market_place_service || '',
                 hs_lead_status: contactProps.hs_lead_status || properties.hs_lead_status || '',
+                select_country: contactProps.select_country || properties.select_country || '',
+                hs_marketable_status: contactProps.hs_marketable_status || '',
                 associatedCompanyIds: companyId ? [String(companyId)] : [],
                 associatedDealIds: dealId ? [String(dealId)] : [],
                 subject: contactProps.subject || properties.subject || '',
@@ -1417,8 +1513,14 @@ export default async function handler(req, res) {
                 jobtitle,
                 hubspot_owner_id,
                 ownerId: patchOwnerId,
+                old_contact_owner,
+                technology,
+                leadsource,
+                service_interested_in,
                 lifecyclestage,
+                wix_market_place_service,
                 hs_lead_status,
+                select_country,
                 subject, 
                 message 
             } = req.body || {};
@@ -1457,9 +1559,18 @@ export default async function handler(req, res) {
             if (jobtitle !== undefined) properties.jobtitle = jobtitle.trim();
             if (lifecyclestage !== undefined) properties.lifecyclestage = lifecyclestage.trim();
             if (hs_lead_status !== undefined) properties.hs_lead_status = hs_lead_status.trim();
-            
-            const chosenOwner = hubspot_owner_id || patchOwnerId;
-            if (chosenOwner) {
+            if (old_contact_owner !== undefined) properties.old_contact_owner = normalizeMultiSelectValue(old_contact_owner);
+            if (technology !== undefined) properties.technology = normalizeMultiSelectValue(technology);
+            if (service_interested_in !== undefined) properties.service_interested_in = normalizeMultiSelectValue(service_interested_in);
+            if (leadsource !== undefined) properties.leadsource = String(leadsource || '').trim();
+            if (wix_market_place_service !== undefined) properties.wix_market_place_service = String(wix_market_place_service || '').trim();
+            if (select_country !== undefined) properties.select_country = String(select_country || '').trim();
+
+            const chosenOwner = hubspot_owner_id !== undefined ? hubspot_owner_id : patchOwnerId;
+            const isExplicitNoOwner = String(chosenOwner || '').trim() === '__NONE__';
+            if (isExplicitNoOwner) {
+                properties.hubspot_owner_id = '';
+            } else if (chosenOwner) {
                 const validPatchOwner = await resolveValidHubSpotOwnerId(chosenOwner, auth.user?.email);
                 if (validPatchOwner) {
                     properties.hubspot_owner_id = String(validPatchOwner);
@@ -1472,7 +1583,7 @@ export default async function handler(req, res) {
             let oldRecord = {};
             try {
                 const getOldRes = await fetch(
-                    `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}?properties=firstname,lastname,email,phone,jobtitle,hubspot_owner_id,lifecyclestage,hs_lead_status,subject,message`,
+                    `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}?properties=${encodeURIComponent(CONTACT_PROPERTIES.join(','))}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
                 if (getOldRes.ok) {
@@ -1544,7 +1655,26 @@ export default async function handler(req, res) {
                 diffParts.push(`Message ("${oldMsgPayload || '—'}" → "${newMsgPayload || '—'}")`);
             }
 
-            if (!chosenOwner) {
+            const extraDiffFields = [
+                { key: 'old_contact_owner', label: 'Second Contact Owner', val: old_contact_owner, multi: true },
+                { key: 'technology', label: 'Technology', val: technology, multi: true },
+                { key: 'leadsource', label: 'Leadsource', val: leadsource },
+                { key: 'service_interested_in', label: 'Service Interested In', val: service_interested_in, multi: true },
+                { key: 'wix_market_place_service', label: 'Wix Market Place Service', val: wix_market_place_service },
+                { key: 'select_country', label: 'Select Country', val: select_country }
+            ];
+            for (const f of extraDiffFields) {
+                if (f.val === undefined) continue;
+                const oldVal = oldRecord[f.key] || '';
+                const newVal = f.multi ? normalizeMultiSelectValue(f.val) : String(f.val || '').trim();
+                if (newVal !== oldVal) {
+                    const fmt = s => (s ? s.split(';').join(', ') : '—');
+                    changes[f.key] = { old: fmt(oldVal), new: fmt(newVal) };
+                    diffParts.push(`${f.label} ("${fmt(oldVal)}" → "${fmt(newVal)}")`);
+                }
+            }
+
+            if (!chosenOwner && !isExplicitNoOwner) {
                 const autoOwnerId = await getHubSpotOwnerIdByEmail(auth.user?.email);
                 if (autoOwnerId) {
                     properties.hubspot_owner_id = autoOwnerId;
