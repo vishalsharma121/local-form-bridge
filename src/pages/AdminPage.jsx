@@ -1,20 +1,25 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { AlertTriangle, CheckCircle2, Clock, X } from 'lucide-react';
 import Sidebar from '../components/dashboard/Sidebar';
 import Header from '../components/dashboard/Header';
-import OverviewView from '../components/dashboard/OverviewView';
-import ContactsView from '../components/dashboard/ContactsView';
-import CompaniesView from '../components/dashboard/CompaniesView';
-import DealsView from '../components/dashboard/DealsView';
-import TasksView from '../components/dashboard/TasksView';
-import SettingsView from '../components/dashboard/SettingsView';
-import ErrorLogsView from '../components/dashboard/ErrorLogsView';
-import RetryQueueView from '../components/dashboard/RetryQueueView';
-import ActivityFeedView from '../components/dashboard/ActivityFeedView';
-import TeamMembersView from '../components/dashboard/TeamMembersView';
+import OverviewSkeleton from '../components/dashboard/OverviewSkeleton';
 import AccessRestrictedView from '../components/dashboard/AccessRestrictedView';
 import LoginModal from '../components/LoginModal';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { filterByDateRange } from '../utils/dateFilterUtils';
+
+const OverviewView = lazy(() => import('../components/dashboard/OverviewView'));
+const ContactsView = lazy(() => import('../components/dashboard/ContactsView'));
+const RECENT_TTL_MS = 5 * 60 * 1000;
+const CompaniesView = lazy(() => import('../components/dashboard/CompaniesView'));
+const DealsView = lazy(() => import('../components/dashboard/DealsView'));
+const TasksView = lazy(() => import('../components/dashboard/TasksView'));
+const SettingsView = lazy(() => import('../components/dashboard/SettingsView'));
+const ErrorLogsView = lazy(() => import('../components/dashboard/ErrorLogsView'));
+const RetryQueueView = lazy(() => import('../components/dashboard/RetryQueueView'));
+const ActivityFeedView = lazy(() => import('../components/dashboard/ActivityFeedView'));
+const TeamMembersView = lazy(() => import('../components/dashboard/TeamMembersView'));
 
 function AdminDashboardContent() {
   const { user, loading: authLoading, getAuthHeaders, logout, isSuperAdmin, can } = useAuth();
@@ -31,6 +36,23 @@ function AdminDashboardContent() {
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [headerTaskFeedback, setHeaderTaskFeedback] = useState(null);
+  const headerTaskTimerRef = useRef(null);
+
+  const showHeaderTaskFeedback = useCallback((payload) => {
+    if (headerTaskTimerRef.current) clearTimeout(headerTaskTimerRef.current);
+    const id = Date.now();
+    setHeaderTaskFeedback({ id, ...payload });
+    headerTaskTimerRef.current = setTimeout(() => {
+      setHeaderTaskFeedback(prev => (prev && prev.id === id ? null : prev));
+    }, payload?.kind === 'error' ? 9000 : 6500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (headerTaskTimerRef.current) clearTimeout(headerTaskTimerRef.current);
+    };
+  }, []);
 
   // Live Auto-Sync states
   const [autoSync, setAutoSync] = useState(true);
@@ -88,8 +110,11 @@ function AdminDashboardContent() {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedContact, setSelectedContact] = useState(null);
+  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [selectedDeal, setSelectedDeal] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
   const [taskViewTab, setTaskViewTab] = useState('all');
+  const [taskDraftPrefill, setTaskDraftPrefill] = useState(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [totalContactsCount, setTotalContactsCount] = useState(null);
   const [totalCompaniesCount, setTotalCompaniesCount] = useState(null);
@@ -103,7 +128,6 @@ function AdminDashboardContent() {
   const recentCompaniesRef = useRef(new Map());
   const recentDealsRef = useRef(new Map());
   const recentTasksRef = useRef(new Map());
-  const RECENT_TTL_MS = 5 * 60 * 1000;
 
   const mergeWithRecentRecords = (fetchedList, recentRef) => {
     const now = Date.now();
@@ -493,21 +517,20 @@ function AdminDashboardContent() {
     setTotalTasksCount(prev => (typeof prev === 'number' && prev > 0 ? prev - 1 : prev));
   }, []);
 
-  const handleQuickCompleteTask = useCallback(async (taskObj) => {
+  const handleQuickCompleteTask = useCallback(async (taskObj, overrideStatus = null) => {
     if (!taskObj || !can('edit', 'tasks')) return;
     const prevStatus = taskObj.status;
-    setTasks(prev => prev.map(item => (item.id === taskObj.id ? { ...item, status: 'COMPLETED' } : item)));
-    if (selectedTask?.id === taskObj.id) {
-      setSelectedTask(prev => (prev ? { ...prev, status: 'COMPLETED' } : prev));
-    }
+    const nextStatus = overrideStatus || 'COMPLETED';
+    setTasks(prev => prev.map(item => (item.id === taskObj.id ? { ...item, status: nextStatus } : item)));
+    setSelectedTask(prev => (prev && prev.id === taskObj.id ? { ...prev, status: nextStatus } : prev));
     try {
       const res = await fetch('/api/tasks', {
         method: 'PUT',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ id: taskObj.id, status: 'COMPLETED' })
+        body: JSON.stringify({ id: taskObj.id, status: nextStatus })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to complete task');
+      if (!res.ok) throw new Error(data.message || data.error || 'Failed to update task');
       if (data.formattedTask) {
         setTasks(prev => {
           const updated = prev.map(item => (item.id === taskObj.id ? data.formattedTask : item));
@@ -516,11 +539,79 @@ function AdminDashboardContent() {
           }
           return updated;
         });
+        setSelectedTask(prev => (prev && prev.id === taskObj.id ? data.formattedTask : prev));
       }
-    } catch {
+      showHeaderTaskFeedback({
+        kind: nextStatus === 'COMPLETED' ? 'success' : 'info',
+        title: nextStatus === 'COMPLETED'
+          ? (data.nextRecurringTask ? `Completed & scheduled next: ${taskObj.subject}` : `Completed: ${taskObj.subject}`)
+          : `Reopened: ${taskObj.subject}`,
+        subtitle: 'Synced with HubSpot CRM',
+        task: data.formattedTask || { ...taskObj, status: nextStatus },
+        undoStatus: prevStatus
+      });
+    } catch (err) {
       setTasks(prev => prev.map(item => (item.id === taskObj.id ? { ...item, status: prevStatus } : item)));
+      setSelectedTask(prev => (prev && prev.id === taskObj.id ? { ...prev, status: prevStatus } : prev));
+      showHeaderTaskFeedback({
+        kind: 'error',
+        title: `Could not update "${taskObj.subject}"`,
+        subtitle: err.message || 'HubSpot rejected the task update.'
+      });
     }
-  }, [can, getAuthHeaders, selectedTask?.id]);
+  }, [can, getAuthHeaders, showHeaderTaskFeedback]);
+
+  const handleQuickSnoozeTask = useCallback(async (taskObj, minutesOrPreset = 60) => {
+    if (!taskObj || !can('edit', 'tasks')) return;
+    let nextDueDate;
+    if (minutesOrPreset === 'TOMORROW') {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      d.setHours(8, 0, 0, 0);
+      nextDueDate = d;
+    } else {
+      const mins = Number(minutesOrPreset) || 60;
+      nextDueDate = new Date(Date.now() + mins * 60 * 1000);
+    }
+    const nextIso = nextDueDate.toISOString();
+    const prevDue = taskObj.dueDate;
+    const prevRem = taskObj.reminderAt;
+
+    setTasks(prev => prev.map(item => (
+      item.id === taskObj.id ? { ...item, dueDate: nextIso, reminderAt: nextIso, reminderType: 'AT_DUE', reminderLabel: 'At task due time' } : item
+    )));
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: taskObj.id,
+          dueDate: nextIso,
+          reminderType: 'AT_DUE'
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || data.error || 'Failed to snooze task');
+      if (data.formattedTask) {
+        setTasks(prev => prev.map(item => (item.id === taskObj.id ? data.formattedTask : item)));
+        setSelectedTask(prev => (prev && prev.id === taskObj.id ? data.formattedTask : prev));
+      }
+      showHeaderTaskFeedback({
+        kind: 'info',
+        title: `Snoozed: ${taskObj.subject}`,
+        subtitle: minutesOrPreset === 'TOMORROW' ? 'Rescheduled to Tomorrow 8:00 AM' : `Rescheduled +${Number(minutesOrPreset) || 60} min in HubSpot`
+      });
+    } catch (err) {
+      setTasks(prev => prev.map(item => (
+        item.id === taskObj.id ? { ...item, dueDate: prevDue, reminderAt: prevRem } : item
+      )));
+      showHeaderTaskFeedback({
+        kind: 'error',
+        title: `Could not snooze "${taskObj.subject}"`,
+        subtitle: err.message || 'HubSpot rejected the snooze update.'
+      });
+    }
+  }, [can, getAuthHeaders, showHeaderTaskFeedback]);
 
   const triggerAutoRetry = useCallback(async () => {
     if (!can('view', 'retry')) return;
@@ -566,15 +657,21 @@ function AdminDashboardContent() {
 
   // Initial load when user logs in
   useEffect(() => {
-    if (!user) return;
-    loadAllData(false);
-    triggerAutoRetry();
+    if (!user) return undefined;
+    const t = setTimeout(() => {
+      loadAllData(false);
+      triggerAutoRetry();
+    }, 0);
+    return () => clearTimeout(t);
   }, [user, loadAllData, triggerAutoRetry]);
 
   // Refresh Activity Feed whenever user switches directly to Activity Feed tab
   useEffect(() => {
-    if (!user || activeTab !== 'activity-feed') return;
-    loadActivityLogs();
+    if (!user || activeTab !== 'activity-feed') return undefined;
+    const t = setTimeout(() => {
+      loadActivityLogs();
+    }, 0);
+    return () => clearTimeout(t);
   }, [user, activeTab, loadActivityLogs]);
 
   // LIVE AUTO-SYNC COUNTDOWN (Optimized 60-second gentle polling to prevent API saturation)
@@ -623,6 +720,48 @@ function AdminDashboardContent() {
       setTimeout(() => setSyncSuccess(false), 2500);
     }, 400);
   };
+
+  const handleScheduleFollowUp = useCallback(({ deal = null, contact = null, company = null } = {}) => {
+    const dealIds = deal?.id ? [String(deal.id)] : [];
+    const contactIds = contact?.id ? [String(contact.id)] : [];
+    const companyIds = company?.id ? [String(company.id)] : [];
+    const subject = deal?.dealname
+      ? `Follow up: ${deal.dealname}`
+      : (contact?.name ? `Follow up with ${contact.name}` : 'Follow up');
+
+    setTaskDraftPrefill({
+      id: Date.now(),
+      subject,
+      hubspot_owner_id: deal?.hubspot_owner_id || contact?.hubspot_owner_id || '',
+      dealIds,
+      contactIds,
+      companyIds
+    });
+    setActiveTab('tasks');
+  }, []);
+
+  const handleOpenActivityRecord = useCallback((recType, recId) => {
+    const idStr = String(recId || '');
+    if (!idStr) return;
+    const type = String(recType || '').toLowerCase();
+    if (type === 'contact' && can('view', 'contacts')) {
+      const found = contacts.find(c => String(c.id) === idStr);
+      if (found) setSelectedContact(found);
+      setActiveTab('contacts');
+    } else if (type === 'company' && can('view', 'companies')) {
+      const found = companies.find(co => String(co.id) === idStr);
+      if (found) setSelectedCompany(found);
+      setActiveTab('companies');
+    } else if (type === 'deal' && can('view', 'deals')) {
+      const found = deals.find(d => String(d.id) === idStr);
+      if (found) setSelectedDeal(found);
+      setActiveTab('deals');
+    } else if (type === 'task' && can('view', 'tasks')) {
+      const found = tasks.find(t => String(t.id) === idStr);
+      if (found) setSelectedTask(found);
+      setActiveTab('tasks');
+    }
+  }, [can, contacts, companies, deals, tasks]);
 
   // Export CSV Helper
   const handleExportCSV = (dataList = contacts, filename = 'hubspot-export.csv') => {
@@ -713,17 +852,33 @@ function AdminDashboardContent() {
           customEnd={customEnd}
           setCustomEnd={setCustomEnd}
           user={user}
+          contacts={can('view', 'contacts') ? filteredContacts : []}
+          companies={can('view', 'companies') ? filteredCompanies : []}
+          deals={can('view', 'deals') ? filteredDeals : []}
           tasks={can('view', 'tasks') ? tasks : []}
           canEditTasks={can('edit', 'tasks')}
           onOpenTasks={(tab = 'all') => {
             setTaskViewTab(tab || 'all');
             setActiveTab('tasks');
           }}
+          onSelectContact={(contactObj) => {
+            setSelectedContact(contactObj);
+            setActiveTab('contacts');
+          }}
+          onSelectCompany={(companyObj) => {
+            setSelectedCompany(companyObj);
+            setActiveTab('companies');
+          }}
+          onSelectDeal={(dealObj) => {
+            setSelectedDeal(dealObj);
+            setActiveTab('deals');
+          }}
           onSelectTask={(taskObj) => {
             setSelectedTask(taskObj);
             setActiveTab('tasks');
           }}
           onCompleteTask={handleQuickCompleteTask}
+          onSnoozeTask={handleQuickSnoozeTask}
         />
 
         {/* Dynamic View Body */}
@@ -732,6 +887,7 @@ function AdminDashboardContent() {
             ? 'overflow-visible' 
             : 'overflow-hidden'
         }`}>
+          <Suspense fallback={<OverviewSkeleton />}>
           {activeTab === 'overview' && (
             <OverviewView
               contacts={filteredContacts}
@@ -754,6 +910,11 @@ function AdminDashboardContent() {
                 setSelectedContact(c);
                 setActiveTab('contacts');
               }}
+              onSelectTask={(t) => {
+                setSelectedTask(t);
+                setActiveTab('tasks');
+              }}
+              onScheduleFollowUp={handleScheduleFollowUp}
             />
           )}
 
@@ -784,6 +945,7 @@ function AdminDashboardContent() {
                 onContactDeleted={handleOptimisticContactDeleted}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onDealCreated={handleOptimisticDealCreated}
+                onScheduleFollowUp={handleScheduleFollowUp}
               />
             ) : (
               <AccessRestrictedView
@@ -800,6 +962,9 @@ function AdminDashboardContent() {
                 companies={filteredCompanies}
                 loading={loading}
                 error={error}
+                globalSearchQuery={searchQuery}
+                selectedCompany={selectedCompany}
+                setSelectedCompany={setSelectedCompany}
                 onRefreshCompanies={() => loadCompanies(true)}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onCompanyDeleted={handleOptimisticCompanyDeleted}
@@ -821,15 +986,20 @@ function AdminDashboardContent() {
                 pipelines={pipelines}
                 loading={loading}
                 error={error}
+                globalSearchQuery={searchQuery}
+                selectedDeal={selectedDeal}
+                setSelectedDeal={setSelectedDeal}
                 contacts={contacts}
                 companies={companies}
                 onRefreshDeals={() => loadDeals(true)}
                 onRefreshContacts={() => loadContacts(false)}
                 onRefreshCompanies={() => loadCompanies(true)}
+                onRefreshTasks={() => loadTasks(true)}
                 onDealCreated={handleOptimisticDealCreated}
                 onDealDeleted={handleOptimisticDealDeleted}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onContactCreated={handleOptimisticContactCreated}
+                onScheduleFollowUp={handleScheduleFollowUp}
               />
             ) : (
               <AccessRestrictedView
@@ -865,6 +1035,8 @@ function AdminDashboardContent() {
                 onTaskCreated={handleOptimisticTaskCreated}
                 onTaskDeleted={handleOptimisticTaskDeleted}
                 onTemplatesSaved={setTaskTemplates}
+                draftTaskPrefill={taskDraftPrefill}
+                onDraftConsumed={() => setTaskDraftPrefill(null)}
               />
             ) : (
               <AccessRestrictedView
@@ -917,6 +1089,7 @@ function AdminDashboardContent() {
                 error={error}
                 onRefreshActivities={() => loadActivityLogs()}
                 onClearActivities={clearActivityLogsAPI}
+                onOpenRecord={handleOpenActivityRecord}
               />
             ) : (
               <AccessRestrictedView
@@ -936,8 +1109,57 @@ function AdminDashboardContent() {
               onLogout={logout}
             />
           )}
+          </Suspense>
         </main>
       </div>
+
+      {headerTaskFeedback && createPortal(
+        <div
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[10055] max-w-[92vw] sm:max-w-lg rounded-2xl border shadow-2xl px-4 py-3 flex items-center gap-3 animate-fade-in ${
+            headerTaskFeedback.kind === 'error'
+              ? 'bg-rose-950 text-white border-rose-700'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {headerTaskFeedback.kind === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+          ) : headerTaskFeedback.kind === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-extrabold truncate">{headerTaskFeedback.title}</div>
+            {headerTaskFeedback.subtitle && (
+              <div className={`text-[11px] truncate ${headerTaskFeedback.kind === 'error' ? 'text-rose-200' : 'text-slate-300'}`}>
+                {headerTaskFeedback.subtitle}
+              </div>
+            )}
+          </div>
+          {headerTaskFeedback.task && headerTaskFeedback.undoStatus && can('edit', 'tasks') && (
+            <button
+              type="button"
+              onClick={() => {
+                const { task: targetTask, undoStatus } = headerTaskFeedback;
+                setHeaderTaskFeedback(null);
+                handleQuickCompleteTask(targetTask, undoStatus);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+            >
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setHeaderTaskFeedback(null)}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            title="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

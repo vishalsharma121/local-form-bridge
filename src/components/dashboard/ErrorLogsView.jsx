@@ -15,7 +15,6 @@ import {
   Briefcase,
   ChevronLeft,
   ChevronRight,
-  ArrowRight,
   PlusCircle,
   Edit3,
   Bot,
@@ -23,7 +22,6 @@ import {
   UserCheck,
   Mail,
   Phone,
-  Globe,
   Tag,
   DollarSign,
   Layers
@@ -31,6 +29,7 @@ import {
 import { getSourceBadge } from './ContactsView';
 import { formatDateTime } from '../../utils/dateFilterUtils';
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getOperationBadge(operation) {
   const op = (operation || '').toLowerCase().trim();
 
@@ -97,6 +96,7 @@ export function getOperationBadge(operation) {
 }
 
 // Helper to extract a human-readable clean error summary from raw API error strings/JSON
+// eslint-disable-next-line react-refresh/only-export-components
 export function parseHumanReadableError(rawErrorMsg) {
   if (!rawErrorMsg) return 'Unknown sync failure occurred.';
 
@@ -142,6 +142,7 @@ export function parseHumanReadableError(rawErrorMsg) {
   return clean.length > 130 ? clean.slice(0, 127) + '...' : clean;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getResolutionDetails(log) {
   const isResolved = log.resolved || log.status === 'resolved';
   if (!isResolved) return null;
@@ -309,15 +310,12 @@ export default function ErrorLogsView({
   const pageSize = 10;
 
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, selectedType, errorLogs.length]);
 
   const unresolvedLogs = useMemo(() => {
     return errorLogs.filter(l => !l.resolved && l.status !== 'resolved');
-  }, [errorLogs]);
-
-  const resolvedLogs = useMemo(() => {
-    return errorLogs.filter(l => l.resolved || l.status === 'resolved');
   }, [errorLogs]);
 
   const filteredLogs = useMemo(() => {
@@ -527,7 +525,6 @@ export default function ErrorLogsView({
                   {paginatedLogs.map((log) => {
                     const isResolved = log.resolved || log.status === 'resolved';
                     const humanError = parseHumanReadableError(log.errorMessage);
-                    const resolutionMsg = getResolutionDetails(log);
 
                     return (
                       <tr key={log.id} className="hover:bg-slate-50/80 transition-colors">

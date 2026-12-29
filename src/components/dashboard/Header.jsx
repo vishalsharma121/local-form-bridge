@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Menu,
   RefreshCw,
@@ -9,13 +10,46 @@ import {
   CheckCircle2,
   Calendar,
   Bell,
+  BellRing,
   Clock,
   AlertTriangle,
   ExternalLink,
-  Check
+  Check,
+  Volume2,
+  VolumeX,
+  X,
+  Users,
+  Building2,
+  Briefcase,
+  CheckSquare
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../utils/dateFilterUtils';
+
+function playSoftReminderChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [659.25, 880]; // Gentle E5 -> A5 two-tone chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.12 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.12);
+      osc.stop(now + idx * 0.12 + 0.3);
+    });
+  } catch {
+    // Ignore autoplay-blocked audio context cleanly
+  }
+}
 
 export default function Header({
   activeTab,
@@ -36,19 +70,63 @@ export default function Header({
   customEnd = '',
   setCustomEnd,
   user = null,
+  contacts = [],
+  companies = [],
+  deals = [],
   tasks = [],
   canEditTasks = true,
   onOpenTasks,
+  onSelectContact,
+  onSelectCompany,
+  onSelectDeal,
   onSelectTask,
-  onCompleteTask
+  onCompleteTask,
+  onSnoozeTask
 }) {
+  const myUserId = Number(user?.id || user?.userId || 0);
+  const myNameLower = (user?.name || '').toLowerCase().trim();
+  const myEmailLower = (user?.email || '').toLowerCase().trim();
+  const isAdminRole = user?.role === 'super_admin' || user?.role === 'admin';
+
+  const myTasksStorageKey = `lfb_alerts_my_tasks_${myUserId || 'guest'}`;
+  const soundStorageKey = `lfb_alert_sound_${myUserId || 'guest'}`;
+  const dismissedStorageKey = `lfb_dismissed_alerts_${myUserId || 'guest'}`;
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showReminderMenu, setShowReminderMenu] = useState(false);
-  const [reminderFilterTab, setReminderFilterTab] = useState('overdue'); // 'reminders' | 'overdue'
-  const [onlyMyTasks, setOnlyMyTasks] = useState(false);
+  const [reminderFilterTab, setReminderFilterTab] = useState('auto'); // 'auto' | 'reminders' | 'overdue'
+  const [onlyMyTasks, setOnlyMyTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem(myTasksStorageKey);
+      if (saved !== null) return saved === 'true';
+    } catch { /* ignore */ }
+    return !isAdminRole;
+  });
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem(soundStorageKey);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [dismissedMap, setDismissedMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(dismissedStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [testAlert, setTestAlert] = useState(null);
   const [notifPerm, setNotifPerm] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
+  const [isOmniboxOpen, setIsOmniboxOpen] = useState(false);
+  const [activeResultIdx, setActiveResultIdx] = useState(0);
   const notifiedIdsRef = useRef(new Set());
   const bellWrapRef = useRef(null);
+  const searchWrapRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
@@ -56,20 +134,159 @@ export default function Header({
   }, []);
 
   useEffect(() => {
-    if (!showReminderMenu) return;
+    const handleGlobalKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setIsOmniboxOpen(true);
+      }
+    };
+    document.addEventListener('keydown', handleGlobalKeyDown);
+    return () => document.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!showReminderMenu && !isOmniboxOpen) return;
     const onOutside = (e) => {
       if (bellWrapRef.current && !bellWrapRef.current.contains(e.target)) {
         setShowReminderMenu(false);
       }
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target)) {
+        setIsOmniboxOpen(false);
+      }
     };
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
-  }, [showReminderMenu]);
+  }, [showReminderMenu, isOmniboxOpen]);
 
-  const myUserId = Number(user?.id || user?.userId || 0);
-  const myNameLower = (user?.name || '').toLowerCase().trim();
+  const { omniboxSections, flatOmniboxItems } = useMemo(() => {
+    const q = (searchQuery || '').toLowerCase().trim();
+    if (q.length < 2) return { omniboxSections: [], flatOmniboxItems: [] };
 
-  const { dueReminders, dueTodayList, overdueList } = useMemo(() => {
+    const contactMatches = (contacts || [])
+      .filter(c =>
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+      .map(c => ({
+        kind: 'contact',
+        key: `contact-${c.id}`,
+        title: c.name || c.email || `Contact #${c.id}`,
+        subtitle: c.email || c.phone || 'Contact',
+        badge: c.lifecyclestage || 'Contact',
+        record: c
+      }));
+
+    const dealMatches = (deals || [])
+      .filter(d =>
+        (d.dealname || '').toLowerCase().includes(q) ||
+        (d.assigned_to || '').toLowerCase().includes(q) ||
+        (d.hubspot_lead_source || '').toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+      .map(d => ({
+        kind: 'deal',
+        key: `deal-${d.id}`,
+        title: d.dealname || `Deal #${d.id}`,
+        subtitle: `$${Number(d.amount || 0).toLocaleString()} • ${d.assigned_to || 'Unassigned'}`,
+        badge: 'Deal',
+        record: d
+      }));
+
+    const companyMatches = (companies || [])
+      .filter(co =>
+        (co.name || '').toLowerCase().includes(q) ||
+        (co.domain || '').toLowerCase().includes(q) ||
+        (co.industry || '').toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+      .map(co => ({
+        kind: 'company',
+        key: `company-${co.id}`,
+        title: co.name || co.domain || `Company #${co.id}`,
+        subtitle: co.domain || co.city || 'Company',
+        badge: 'Company',
+        record: co
+      }));
+
+    const taskMatches = (tasks || [])
+      .filter(t =>
+        (t.subject || '').toLowerCase().includes(q) ||
+        (t.associatedDeals || []).some(d => (d.dealname || '').toLowerCase().includes(q)) ||
+        (t.associatedContacts || []).some(c => (c.name || '').toLowerCase().includes(q))
+      )
+      .slice(0, 4)
+      .map(t => ({
+        kind: 'task',
+        key: `task-${t.id}`,
+        title: t.subject || `Task #${t.id}`,
+        subtitle: (t.associatedDeals?.[0]?.dealname || t.associatedContacts?.[0]?.name || (t.dueDate ? formatDateTime(t.dueDate) : 'Task')),
+        badge: t.status === 'COMPLETED' ? 'Completed' : 'Task',
+        record: t
+      }));
+
+    const sections = [
+      { id: 'deal', label: 'Deals', items: dealMatches },
+      { id: 'contact', label: 'Contacts', items: contactMatches },
+      { id: 'company', label: 'Companies', items: companyMatches },
+      { id: 'task', label: 'Tasks', items: taskMatches }
+    ].filter(s => s.items.length > 0);
+
+    return {
+      omniboxSections: sections,
+      flatOmniboxItems: sections.flatMap(s => s.items)
+    };
+  }, [searchQuery, contacts, deals, companies, tasks]);
+
+  const handleSelectOmniboxItem = useCallback((item) => {
+    if (!item) return;
+    setIsOmniboxOpen(false);
+    if (item.kind === 'contact' && onSelectContact) onSelectContact(item.record);
+    else if (item.kind === 'company' && onSelectCompany) onSelectCompany(item.record);
+    else if (item.kind === 'deal' && onSelectDeal) onSelectDeal(item.record);
+    else if (item.kind === 'task' && onSelectTask) onSelectTask(item.record);
+  }, [onSelectContact, onSelectCompany, onSelectDeal, onSelectTask]);
+
+  const getAlertInstanceKey = (t) => {
+    if (!t) return '';
+    if (t.id === 'test-alert') return 'test-alert';
+    return `${t.id}:${t.reminderAt || t.dueDate || ''}`;
+  };
+
+  const dismissAlert = useCallback((taskOrId) => {
+    if (!taskOrId) return;
+    const key = typeof taskOrId === 'object' ? getAlertInstanceKey(taskOrId) : String(taskOrId);
+    if (!key || key === 'test-alert') {
+      setTestAlert(null);
+      return;
+    }
+    setDismissedMap(prev => {
+      const next = { ...prev, [key]: Date.now() };
+      try { localStorage.setItem(dismissedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [dismissedStorageKey]);
+
+  const toggleMyTasksPref = () => {
+    setOnlyMyTasks(prev => {
+      const next = !prev;
+      try { localStorage.setItem(myTasksStorageKey, String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const toggleSoundPref = () => {
+    setSoundEnabled(prev => {
+      const next = !prev;
+      try { localStorage.setItem(soundStorageKey, String(next)); } catch { /* ignore */ }
+      if (next) playSoftReminderChime();
+      return next;
+    });
+  };
+
+  const { dueReminders, dueTodayList, overdueList, triggeredAlerts } = useMemo(() => {
     const nowDt = new Date(nowMs);
     const startToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 0, 0, 0, 0).getTime();
     const endToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 23, 59, 59, 999).getTime();
@@ -77,20 +294,27 @@ export default function Header({
     const reminders = [];
     const todayItems = [];
     const overdue = [];
+    const liveAlerts = [];
 
     for (const t of tasks || []) {
       if (!t || t.status === 'COMPLETED') continue;
       if (onlyMyTasks && myUserId) {
+        const isOwnerEmail = myEmailLower && t.ownerEmail && t.ownerEmail.toLowerCase().trim() === myEmailLower;
         const isHandler = Array.isArray(t.dealHandlerUserIds) && t.dealHandlerUserIds.includes(myUserId);
         const isCreator = Number(t.created_by_user_id || 0) === myUserId;
         const dealsMatch = myNameLower && (t.associatedDeals || []).some(d => (d.dealname || '').toLowerCase().includes(myNameLower));
-        if (!isHandler && !isCreator && !dealsMatch) continue;
+        if (!isOwnerEmail && !isHandler && !isCreator && !dealsMatch) continue;
       }
 
+      let isLiveTrigger = false;
       if (t.reminderAt) {
         const rMs = new Date(t.reminderAt).getTime();
         if (!isNaN(rMs) && rMs >= nowMs - 12 * 60 * 60 * 1000 && rMs <= nowMs + 24 * 60 * 60 * 1000) {
           reminders.push(t);
+        }
+        // Trigger both current and missed-today reminders (up to 12h lookback)
+        if (!isNaN(rMs) && rMs <= nowMs + 2 * 60 * 1000 && rMs >= nowMs - 12 * 60 * 60 * 1000) {
+          isLiveTrigger = true;
         }
       }
       if (t.dueDate) {
@@ -101,6 +325,18 @@ export default function Header({
           } else if (dMs >= startToday && dMs <= endToday) {
             todayItems.push(t);
           }
+          // Also alert if task hits its exact due minute even without an explicit HubSpot reminder
+          if (dMs <= nowMs + 5 * 60 * 1000 && dMs >= nowMs - 15 * 60 * 1000) {
+            isLiveTrigger = true;
+          }
+        }
+      }
+
+      if (isLiveTrigger) {
+        const alertKey = getAlertInstanceKey(t);
+        const dismissedAt = Number(dismissedMap[alertKey] || dismissedMap[String(t.id)] || 0);
+        if (!dismissedAt || (nowMs - dismissedAt) > 12 * 60 * 60 * 1000) {
+          liveAlerts.push(t);
         }
       }
     }
@@ -108,20 +344,33 @@ export default function Header({
     reminders.sort((a, b) => new Date(a.reminderAt) - new Date(b.reminderAt));
     todayItems.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
     overdue.sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate));
+    liveAlerts.sort((a, b) => new Date(b.reminderAt || b.dueDate || 0) - new Date(a.reminderAt || a.dueDate || 0));
 
-    return { dueReminders: reminders, dueTodayList: todayItems, overdueList: overdue };
-  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower]);
+    return {
+      dueReminders: reminders,
+      dueTodayList: todayItems,
+      overdueList: overdue,
+      triggeredAlerts: liveAlerts
+    };
+  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower, myEmailLower, dismissedMap]);
 
   useEffect(() => {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    for (const t of dueReminders) {
-      const rMs = new Date(t.reminderAt).getTime();
-      if (rMs <= nowMs && rMs >= nowMs - 5 * 60 * 1000 && !notifiedIdsRef.current.has(t.id)) {
-        notifiedIdsRef.current.add(t.id);
+    const newAlerts = triggeredAlerts.filter(t => !notifiedIdsRef.current.has(getAlertInstanceKey(t)));
+    if (newAlerts.length === 0) return;
+
+    newAlerts.forEach(t => notifiedIdsRef.current.add(getAlertInstanceKey(t)));
+    if (soundEnabled) {
+      playSoftReminderChime();
+    }
+
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      for (const t of newAlerts.slice(0, 3)) {
+        const dealName = t.associatedDeals?.[0]?.dealname;
+        const bodyText = [dealName, t.reminderLabel || (t.dueDate ? `Due ${formatDateTime(t.dueDate)}` : 'Task reminder due')]
+          .filter(Boolean)
+          .join(' • ');
         try {
-          const n = new Notification(`Task Reminder: ${t.subject}`, {
-            body: t.reminderLabel || (t.dueDate ? `Due ${formatDateTime(t.dueDate)}` : 'Follow-up task reminder')
-          });
+          const n = new Notification(`Follow-up Alert: ${t.subject}`, { body: bodyText });
           n.onclick = () => {
             window.focus();
             if (onSelectTask) onSelectTask(t);
@@ -132,14 +381,43 @@ export default function Header({
         }
       }
     }
-  }, [dueReminders, nowMs, onOpenTasks, onSelectTask]);
+  }, [triggeredAlerts, soundEnabled, onOpenTasks, onSelectTask]);
+
+  const handleTriggerTestAlert = () => {
+    const sampleTask = triggeredAlerts[0] || dueReminders[0] || overdueList[0];
+    const preview = sampleTask
+      ? { ...sampleTask, id: 'test-alert', _isTest: true }
+      : {
+          id: 'test-alert',
+          _isTest: true,
+          subject: 'Sample Follow-up Alert: Send Script 1 on Upwork',
+          reminderLabel: '30 minutes before',
+          dueDate: new Date().toISOString(),
+          associatedDeals: [{ dealname: 'upwork - pooja - Nigel Damen' }]
+        };
+    setTestAlert(preview);
+    if (soundEnabled) playSoftReminderChime();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(`Test Alert: ${preview.subject}`, {
+          body: 'Desktop + In-App Task Alerts are working!'
+        });
+      } catch { /* ignore */ }
+    }
+  };
 
   const activeUrgentCount = dueReminders.length + dueTodayList.length;
   const alertBadgeCount = activeUrgentCount > 0 ? activeUrgentCount : overdueList.length;
   const reminderTabItems = [...dueReminders, ...dueTodayList.filter(t => !dueReminders.some(r => r.id === t.id))];
-  const visibleBellItems = (reminderFilterTab === 'reminders' && reminderTabItems.length > 0)
-    ? reminderTabItems
-    : (reminderFilterTab === 'reminders' ? [] : overdueList);
+  const effectiveBellTab = reminderFilterTab === 'auto'
+    ? (reminderTabItems.length > 0 ? 'reminders' : 'overdue')
+    : reminderFilterTab;
+  const visibleBellItems = effectiveBellTab === 'reminders' ? reminderTabItems : overdueList;
+
+  const visibleToastAlerts = [
+    ...(testAlert ? [testAlert] : []),
+    ...triggeredAlerts.filter(t => String(t.id) !== String(testAlert?.id || ''))
+  ].slice(0, 3);
   const getBreadcrumbTitle = () => {
     switch (activeTab) {
       case 'overview':
@@ -200,26 +478,117 @@ export default function Header({
           </div>
         </div>
 
-        {/* Middle: Integrated Search Control */}
-        <div className="flex items-center gap-3 flex-1 max-w-md mx-0 md:mx-4">
+        {/* Middle: Integrated Search Control + Ctrl+K Quick-Jump Omnibox */}
+        <div ref={searchWrapRef} className="relative flex items-center gap-3 flex-1 max-w-md mx-0 md:mx-4">
           <div className="relative w-full">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
+              ref={searchInputRef}
               type="text"
               placeholder="Search contacts, companies, deals, tasks..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm bg-slate-100/80 border border-slate-200/90 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
+              onFocus={() => setIsOmniboxOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setActiveResultIdx(0);
+                setIsOmniboxOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (!isOmniboxOpen || flatOmniboxItems.length === 0) {
+                  if (e.key === 'Escape') setIsOmniboxOpen(false);
+                  return;
+                }
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveResultIdx(prev => (prev + 1) % flatOmniboxItems.length);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveResultIdx(prev => (prev - 1 + flatOmniboxItems.length) % flatOmniboxItems.length);
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSelectOmniboxItem(flatOmniboxItems[activeResultIdx] || flatOmniboxItems[0]);
+                } else if (e.key === 'Escape') {
+                  setIsOmniboxOpen(false);
+                  searchInputRef.current?.blur();
+                }
+              }}
+              className="w-full pl-10 pr-16 py-2 text-xs sm:text-sm bg-slate-100/80 border border-slate-200/90 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] focus:bg-white transition-all shadow-inner"
             />
-            {searchQuery && (
+            {searchQuery ? (
               <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600"
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setIsOmniboxOpen(false);
+                }}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 Clear
               </button>
+            ) : (
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold text-slate-400 bg-white border border-slate-200 rounded-md absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                Ctrl K
+              </kbd>
             )}
           </div>
+
+          {isOmniboxOpen && searchQuery.trim().length >= 2 && (
+            <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-[9992] animate-fade-in">
+              {flatOmniboxItems.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-400">
+                  No matching CRM records for &quot;{searchQuery.trim()}&quot;.
+                </div>
+              ) : (
+                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                  {omniboxSections.map((sec) => (
+                    <div key={sec.id} className="py-1.5">
+                      <div className="px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                        {sec.label}
+                      </div>
+                      {sec.items.map((item) => {
+                        const globalIdx = flatOmniboxItems.findIndex(x => x.key === item.key);
+                        const isActive = globalIdx === activeResultIdx;
+                        const IconComp =
+                          item.kind === 'deal'
+                            ? Briefcase
+                            : item.kind === 'contact'
+                              ? Users
+                              : item.kind === 'company'
+                                ? Building2
+                                : CheckSquare;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onMouseEnter={() => setActiveResultIdx(globalIdx)}
+                            onClick={() => handleSelectOmniboxItem(item)}
+                            className={`w-full text-left px-3.5 py-2 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                              isActive ? 'bg-orange-50/80 text-slate-900' : 'hover:bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <IconComp className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#EE3124]' : 'text-slate-400'}`} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold truncate">{item.title}</div>
+                                <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold shrink-0">
+                              {item.badge}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                <span>↑↓ Navigate • Enter Open</span>
+                <span>Esc Close</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Actions & Date Filters */}
@@ -345,33 +714,53 @@ export default function Header({
                           {reminderTabItems.length} due/upcoming • {overdueList.length} overdue
                         </div>
                       </div>
-                      {notifPerm === 'default' && (
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            try {
-                              const perm = await Notification.requestPermission();
-                              setNotifPerm(perm);
-                            } catch { /* ignore */ }
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer"
+                          onClick={toggleSoundPref}
+                          title={soundEnabled ? 'Mute reminder chime' : 'Enable reminder chime'}
+                          className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            soundEnabled ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100' : 'bg-slate-100 border-slate-200 text-slate-400'
+                          }`}
                         >
-                          Enable Alerts
+                          {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                         </button>
-                      )}
-                      {notifPerm === 'granted' && (
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-extrabold">
-                          Alerts On
-                        </span>
-                      )}
-                      {notifPerm === 'denied' && (
-                        <span
-                          title="Notifications are blocked in your browser site settings"
-                          className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-600 text-[10px] font-bold"
+                        <button
+                          type="button"
+                          onClick={handleTriggerTestAlert}
+                          title="Send test alert preview"
+                          className="p-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 text-amber-600 cursor-pointer transition-colors"
                         >
-                          Blocked
-                        </span>
-                      )}
+                          <BellRing className="w-3.5 h-3.5" />
+                        </button>
+                        {notifPerm === 'default' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const perm = await Notification.requestPermission();
+                                setNotifPerm(perm);
+                              } catch { /* ignore */ }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer"
+                          >
+                            Enable Alerts
+                          </button>
+                        )}
+                        {notifPerm === 'granted' && (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-extrabold">
+                            Alerts On
+                          </span>
+                        )}
+                        {notifPerm === 'denied' && (
+                          <span
+                            title="Notifications are blocked in browser site settings — in-app toast alerts still work"
+                            className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-600 text-[10px] font-bold"
+                          >
+                            OS Blocked
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
@@ -380,7 +769,7 @@ export default function Header({
                           type="button"
                           onClick={() => setReminderFilterTab('reminders')}
                           className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                            reminderFilterTab === 'reminders' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:text-slate-900'
+                            effectiveBellTab === 'reminders' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           Reminders ({reminderTabItems.length})
@@ -389,7 +778,7 @@ export default function Header({
                           type="button"
                           onClick={() => setReminderFilterTab('overdue')}
                           className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                            reminderFilterTab === 'overdue' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                            effectiveBellTab === 'overdue' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           Overdue ({overdueList.length})
@@ -399,7 +788,7 @@ export default function Header({
                       {myUserId > 0 && (
                         <button
                           type="button"
-                          onClick={() => setOnlyMyTasks(prev => !prev)}
+                          onClick={toggleMyTasksPref}
                           className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
                             onlyMyTasks
                               ? 'bg-teal-50 border-[#0091ae]/40 text-[#007a8c]'
@@ -415,7 +804,7 @@ export default function Header({
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                     {visibleBellItems.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-400">
-                        {reminderFilterTab === 'reminders'
+                        {effectiveBellTab === 'reminders'
                           ? 'No reminders or tasks due in the next 24 hours.'
                           : 'No overdue tasks found.'}
                       </div>
@@ -424,11 +813,11 @@ export default function Header({
                         const dealObj = t.associatedDeals?.[0];
                         const contactObj = t.associatedContacts?.[0];
                         const contextLabel = dealObj?.dealname || contactObj?.name || (t.queueNames || [])[0] || '';
-                        const isRemTab = reminderFilterTab === 'reminders';
+                        const isRemTab = effectiveBellTab === 'reminders';
 
                         return (
                           <div
-                            key={`${reminderFilterTab}-${t.id}`}
+                            key={`${effectiveBellTab}-${t.id}`}
                             onClick={() => {
                               setShowReminderMenu(false);
                               if (onSelectTask) onSelectTask(t);
@@ -469,10 +858,20 @@ export default function Header({
                                   <ExternalLink className="w-3 h-3" />
                                 </a>
                               )}
+                              {canEditTasks && onSnoozeTask && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSnoozeTask(t, 60)}
+                                  title="Snooze +1 hour"
+                                  className="px-1.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-800 text-[10px] font-extrabold cursor-pointer transition-colors"
+                                >
+                                  +1h
+                                </button>
+                              )}
                               {canEditTasks && onCompleteTask && (
                                 <button
                                   type="button"
-                                  onClick={() => onCompleteTask(t)}
+                                  onClick={() => { dismissAlert(t); onCompleteTask(t); }}
                                   title="Mark Completed"
                                   className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-600 cursor-pointer transition-colors"
                                 >
@@ -523,6 +922,106 @@ export default function Header({
           </button>
         </div>
       </div>
+
+      {/* Live In-App Task Alert Toasts (Works even when OS Do Not Disturb / Focus Assist hides browser popups) */}
+      {visibleToastAlerts.length > 0 && createPortal(
+        <div className="fixed bottom-4 right-4 z-[9995] flex flex-col gap-2.5 w-[350px] max-w-[calc(100vw-24px)] pointer-events-none">
+          {visibleToastAlerts.map((t) => {
+            const dealObj = t.associatedDeals?.[0];
+            const contactObj = t.associatedContacts?.[0];
+            const contextLabel = dealObj?.dealname || contactObj?.name || (t.queueNames || [])[0] || '';
+            return (
+              <div
+                key={`toast-${t.id}`}
+                className="pointer-events-auto bg-white rounded-2xl border border-amber-300 shadow-2xl p-3.5 space-y-2.5 animate-fade-in"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                      <BellRing className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
+                        {t._isTest ? 'Test Alert Preview' : 'Task Reminder Alert'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!t._isTest && onSelectTask) onSelectTask(t);
+                          dismissAlert(t);
+                        }}
+                        className="text-left text-xs font-extrabold text-slate-900 hover:text-[#EE3124] line-clamp-1 cursor-pointer"
+                      >
+                        {t.subject}
+                      </button>
+                      {contextLabel && (
+                        <div className="text-[11px] font-bold text-emerald-700 truncate">{contextLabel}</div>
+                      )}
+                      <div className="text-[10px] text-slate-500 font-semibold mt-0.5">
+                        {t.reminderLabel ? `${t.reminderLabel} • ` : ''}
+                        {t.reminderAt ? formatDateTime(t.reminderAt) : (t.dueDate ? `Due ${formatDateTime(t.dueDate)}` : 'Due now')}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(t)}
+                    title="Dismiss alert"
+                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {!t._isTest && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                    {canEditTasks && onCompleteTask && (
+                      <button
+                        type="button"
+                        onClick={() => { dismissAlert(t); onCompleteTask(t); }}
+                        className="px-2.5 py-1 rounded-lg bg-[#00A389] hover:bg-[#008f77] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Done</span>
+                      </button>
+                    )}
+                    {canEditTasks && onSnoozeTask && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => { dismissAlert(t); onSnoozeTask(t, 60); }}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 text-[11px] font-bold cursor-pointer"
+                        >
+                          Snooze +1h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { dismissAlert(t); onSnoozeTask(t, 'TOMORROW'); }}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 text-[11px] font-bold cursor-pointer"
+                        >
+                          Tomorrow
+                        </button>
+                      </>
+                    )}
+                    {dealObj?.platformThreadUrl && (
+                      <a
+                        href={dealObj.platformThreadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-auto px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <span>Thread</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>,
+        document.body
+      )}
     </header>
   );
 }

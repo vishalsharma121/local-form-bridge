@@ -28,12 +28,40 @@ import {
   Globe,
   Tag,
   DollarSign,
-  Layers
+  Layers,
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { getSourceBadge, getCreatorBadge } from './ContactsView';
 import { useAuth } from '../../context/AuthContext';
 import { renderFormattedActivityMessage } from '../../utils/stageResolver';
 import { formatDate, formatDateTime } from '../../utils/dateFilterUtils';
+
+function extractRecordMeta(act) {
+  if (!act) return { type: 'contact', id: null, hubspotUrl: null };
+  const type = (act.type || 'contact').toLowerCase();
+  const info = act.entityInfo || {};
+  const msgId = act.message?.match(/\[ID #(\d+)\]/i)?.[1] || null;
+  const rawId =
+    (type === 'deal' && (info.dealId || info.hubspotDealId)) ||
+    (type === 'company' && (info.companyId || info.hubspotCompanyId)) ||
+    (type === 'task' && info.taskId) ||
+    (type === 'contact' && (info.contactId || info.hubspotContactId)) ||
+    info.syncedRecordId ||
+    info.targetId ||
+    info.hubspotId ||
+    info.id ||
+    msgId;
+  const id = rawId ? String(rawId) : null;
+  let hubspotUrl = null;
+  if (id && /^\d+$/.test(id)) {
+    if (type === 'contact') hubspotUrl = `https://app.hubspot.com/contacts/245317936/record/0-1/${id}`;
+    else if (type === 'company') hubspotUrl = `https://app.hubspot.com/contacts/245317936/record/0-2/${id}`;
+    else if (type === 'deal') hubspotUrl = `https://app.hubspot.com/contacts/245317936/record/0-3/${id}`;
+    else if (type === 'task') hubspotUrl = `https://app-na2.hubspot.com/tasks/245317936/view/all/task/${id}`;
+  }
+  return { type, id, hubspotUrl };
+}
 
 function formatIsoDateUtc(val) {
   if (!val || typeof val !== 'string') return val;
@@ -241,7 +269,8 @@ export default function ActivityFeedView({
   loading = false,
   error = null,
   onRefreshActivities,
-  onClearActivities
+  onClearActivities,
+  onOpenRecord
 }) {
   const { user, isSuperAdmin } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
@@ -303,6 +332,32 @@ export default function ActivityFeedView({
     const start = (safePage - 1) * pageSize;
     return filteredActivities.slice(start, start + pageSize);
   }, [filteredActivities, safePage, pageSize]);
+
+  const handleExportActivityCSV = () => {
+    if (!filteredActivities.length) return;
+    const headers = ['Timestamp', 'Outcome', 'Category', 'Operation', 'Performed By', 'Record ID', 'Summary'];
+    const rows = filteredActivities.map((act) => {
+      const { id } = extractRecordMeta(act);
+      return [
+        act.timestamp || '',
+        act.status || '',
+        act.type || '',
+        act.operation || '',
+        act.userName || act.entityInfo?.createdBy?.name || act.userEmail || '',
+        id || '',
+        act.message || ''
+      ]
+        .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`)
+        .join(',');
+    });
+    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csv));
+    link.setAttribute('download', `activity-feed-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   const handleConfirmClear = async () => {
     setIsClearing(true);
@@ -447,7 +502,18 @@ export default function ActivityFeedView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+          {filteredActivities.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportActivityCSV}
+              className="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
+
           <button
             onClick={onRefreshActivities}
             disabled={loading}
@@ -631,11 +697,41 @@ export default function ActivityFeedView({
                         <div className="max-w-[320px] sm:max-w-[420px] truncate text-xs font-semibold">
                           {renderFormattedActivityMessage(act.message)}
                         </div>
-                        {(act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.subject || act.entityInfo?.email) && (
-                          <span className="text-[11px] font-mono text-slate-500 block truncate">
-                            Target: {act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.subject || act.entityInfo?.email}
-                          </span>
-                        )}
+                        {(() => {
+                          const targetLabel = act.entityInfo?.dealname || act.entityInfo?.companyName || act.entityInfo?.subject || act.entityInfo?.email;
+                          const { type: recType, id: recId, hubspotUrl } = extractRecordMeta(act);
+                          const canJump = Boolean(onOpenRecord && recId && ['contact', 'company', 'deal', 'task'].includes(recType));
+                          if (!targetLabel && !recId) return null;
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                              {targetLabel && (
+                                <span className="text-[11px] font-mono text-slate-500 truncate max-w-[260px]">
+                                  Target: {targetLabel}
+                                </span>
+                              )}
+                              {canJump && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenRecord(recType, recId)}
+                                  className="text-[10px] font-extrabold text-[#007a8c] hover:text-[#00A389] hover:underline cursor-pointer"
+                                >
+                                  Open in App
+                                </button>
+                              )}
+                              {hubspotUrl && (
+                                <a
+                                  href={hubspotUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] font-bold text-[#EE3124] hover:underline inline-flex items-center gap-0.5"
+                                >
+                                  <span>HubSpot</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-4 py-4 text-right whitespace-nowrap">
@@ -899,10 +995,43 @@ export default function ActivityFeedView({
               <ActivityPropertiesCard activity={selectedActivity} />
             </div>
 
-            <div className="pt-2 flex items-center justify-end">
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {(() => {
+                  const { type: recType, id: recId, hubspotUrl } = extractRecordMeta(selectedActivity);
+                  const canJump = Boolean(onOpenRecord && recId && ['contact', 'company', 'deal', 'task'].includes(recType));
+                  return (
+                    <>
+                      {canJump && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedActivity(null);
+                            onOpenRecord(recType, recId);
+                          }}
+                          className="px-3.5 py-2 rounded-2xl bg-teal-50 hover:bg-[#00A389] text-[#007a8c] hover:text-white border border-teal-200 font-bold text-xs cursor-pointer transition-colors"
+                        >
+                          Open Record in App
+                        </button>
+                      )}
+                      {hubspotUrl && (
+                        <a
+                          href={hubspotUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-2xl bg-orange-50 hover:bg-orange-100 text-[#EE3124] border border-orange-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>Open in HubSpot</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
               <button
                 onClick={() => setSelectedActivity(null)}
-                className="px-4 py-2.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 transition-colors"
+                className="px-4 py-2.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 transition-colors ml-auto cursor-pointer"
               >
                 Close
               </button>

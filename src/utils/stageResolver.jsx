@@ -1,5 +1,3 @@
-import React from 'react';
-
 export const KNOWN_PIPELINE_NAMES = {
   '2741596885': 'Upwork',
   '2766123731': 'Wix',

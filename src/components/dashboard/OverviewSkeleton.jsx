@@ -1,5 +1,3 @@
-import React from 'react';
-
 export default function OverviewSkeleton() {
   return (
     <div className="flex flex-col space-y-4 animate-pulse font-sans w-full pb-0">

@@ -1,10 +1,10 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects, hubspotFetchWithRetry } from '../lib/hubspot.js';
 import { getLeadSourcesMap, recordLeadSource, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
 import { getCompanyActivities } from '../lib/companyActivities.js';
 
 let companiesCache = null;
@@ -32,7 +32,7 @@ async function fetchAllCompaniesFromHubSpot(token) {
     async function fetchPageWithRetry(offset, retries = 2) {
         for (let attempt = 0; attempt <= retries; attempt++) {
             try {
-                const res = await fetch('https://api.hubapi.com/crm/v3/objects/companies/search', {
+                const res = await hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/companies/search', {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
@@ -56,7 +56,7 @@ async function fetchAllCompaniesFromHubSpot(token) {
                 }
 
                 return await res.json();
-            } catch (err) {
+            } catch {
                 if (attempt === retries) return { results: [], total: 0 };
                 await new Promise(r => setTimeout(r, 250));
             }
@@ -408,7 +408,7 @@ export default async function handler(req, res) {
             }
 
             const safeHubSpotFetch = async (url, opts) => {
-                let res = await fetch(url, opts);
+                let res = await hubspotFetchWithRetry(url, opts);
                 if (!res.ok && res.status === 400) {
                     try {
                         const cloned = res.clone();
@@ -428,7 +428,7 @@ export default async function handler(req, res) {
                                 }
                                 if (modified) {
                                     opts.body = JSON.stringify(parsed);
-                                    res = await fetch(url, opts);
+                                    res = await hubspotFetchWithRetry(url, opts);
                                 }
                             }
                         }

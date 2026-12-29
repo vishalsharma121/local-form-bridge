@@ -368,7 +368,8 @@ function formatTaskRecord(
     companyDetailsMap = {},
     dealDetailsMap = {}
   } = {},
-  recurrenceMap = {}
+  recurrenceMap = {},
+  ownersList = []
 ) {
   const props = t.properties || {};
   const tid = String(t.id);
@@ -451,6 +452,12 @@ function formatTaskRecord(
   const repeatCount = localRec?.repeatCount || 1;
   const repeatUnit = localRec?.repeatUnit || 'WEEKS';
 
+  const ownerIdStr = String(props.hubspot_owner_id || '');
+  const matchedOwner = ownerIdStr
+    ? (ownersList || []).find(o => String(o.id) === ownerIdStr || String(o.userId || '') === ownerIdStr)
+    : null;
+  const ownerEmail = matchedOwner ? (matchedOwner.email || matchedOwner.primaryEmail || '').toLowerCase().trim() : '';
+
   return {
     id: tid,
     subject: props.hs_task_subject || 'Untitled Task',
@@ -462,6 +469,7 @@ function formatTaskRecord(
     dueDate: props.hs_timestamp || null,
     completionDate: props.hs_task_completion_date || null,
     hubspot_owner_id: props.hubspot_owner_id || '',
+    ownerEmail,
     queueIds,
     queueNames,
     reminderType: reminderMeta.reminderType,
@@ -572,10 +580,11 @@ export default async function handler(req, res) {
         }
       }
 
-      const [sourcesMap, recurrenceMap, templates] = await Promise.all([
+      const [sourcesMap, recurrenceMap, templates, ownersList] = await Promise.all([
         getLeadSourcesMap(),
         getTaskRecurrenceMap(),
-        getTaskTemplates()
+        getTaskTemplates(),
+        getHubSpotOwners().catch(() => [])
       ]);
       const baseResults = rawData.results || [];
       const missingRecent = await fetchMissingRecentHubSpotObjects(
@@ -598,7 +607,7 @@ export default async function handler(req, res) {
       ]);
 
       const tasks = mergedResults
-        .map(r => formatTaskRecord(r, sourcesMap, queueMap, assocData, recurrenceMap))
+        .map(r => formatTaskRecord(r, sourcesMap, queueMap, assocData, recurrenceMap, ownersList))
         .sort((a, b) => new Date(b.dueDate || b.createdate || 0) - new Date(a.dueDate || a.createdate || 0));
 
       const queues = Object.entries(queueMap)
@@ -675,10 +684,6 @@ export default async function handler(req, res) {
 
       if (body && String(body).trim()) {
         properties.hs_task_body = String(body).trim();
-      }
-
-      if (properties.hs_task_status === 'COMPLETED') {
-        properties.hs_task_completion_date = new Date().toISOString();
       }
 
       const requestedOwner = String(hubspot_owner_id || '').trim();
@@ -777,16 +782,18 @@ export default async function handler(req, res) {
         })
       ]);
 
-      const [queueMap, assocData] = await Promise.all([
+      const [queueMap, assocData, ownersList] = await Promise.all([
         resolveQueueNames(normalizedQueues ? normalizedQueues.split(';') : [], token),
-        hydrateTaskAssociations([taskId], token)
+        hydrateTaskAssociations([taskId], token),
+        getHubSpotOwners().catch(() => [])
       ]);
       const formattedTask = formatTaskRecord(
         data,
         { [taskId]: { source: 'Admin Dashboard', created_by: userName, created_by_user_id: auth.user?.userId || null } },
         queueMap,
         assocData,
-        repeatEnabled ? { [taskId]: { repeatEnabled: true, repeatCount: Number(repeatCount || 1), repeatUnit } } : {}
+        repeatEnabled ? { [taskId]: { repeatEnabled: true, repeatCount: Number(repeatCount || 1), repeatUnit } } : {},
+        ownersList
       );
 
       invalidateTasksCache();
@@ -842,7 +849,6 @@ export default async function handler(req, res) {
         if (status !== undefined) {
           const nextStatus = String(status || 'NOT_STARTED').toUpperCase();
           batchProps.hs_task_status = nextStatus;
-          batchProps.hs_task_completion_date = nextStatus === 'COMPLETED' ? new Date().toISOString() : '';
           changeLabels.push(`Stage → ${nextStatus}`);
         }
         if (dueDate !== undefined) {
@@ -927,13 +933,7 @@ export default async function handler(req, res) {
       if (subject !== undefined) properties.hs_task_subject = String(subject).trim();
       if (body !== undefined) properties.hs_task_body = String(body || '');
       if (status !== undefined) {
-        const nextStatus = String(status || 'NOT_STARTED').toUpperCase();
-        properties.hs_task_status = nextStatus;
-        if (nextStatus === 'COMPLETED' && (oldRecord.hs_task_status || '').toUpperCase() !== 'COMPLETED') {
-          properties.hs_task_completion_date = new Date().toISOString();
-        } else if (nextStatus !== 'COMPLETED' && oldRecord.hs_task_completion_date) {
-          properties.hs_task_completion_date = '';
-        }
+        properties.hs_task_status = String(status || 'NOT_STARTED').toUpperCase();
       }
       if (taskType !== undefined) properties.hs_task_type = String(taskType || 'TODO').toUpperCase();
       if (priority !== undefined) properties.hs_task_priority = String(priority || 'NONE').toUpperCase();
@@ -1099,7 +1099,7 @@ export default async function handler(req, res) {
         }
       }
 
-      const [sourcesMap, queueMap, assocData, latestRecMap] = await Promise.all([
+      const [sourcesMap, queueMap, assocData, latestRecMap, ownersList] = await Promise.all([
         getLeadSourcesMap(),
         resolveQueueNames(
           String(data.properties?.hs_queue_membership_ids || oldRecord.hs_queue_membership_ids || '')
@@ -1107,13 +1107,14 @@ export default async function handler(req, res) {
           token
         ),
         hydrateTaskAssociations([taskId], token),
-        getTaskRecurrenceMap()
+        getTaskRecurrenceMap(),
+        getHubSpotOwners().catch(() => [])
       ]);
-      const formattedTask = formatTaskRecord(data, sourcesMap, queueMap, assocData, latestRecMap);
+      const formattedTask = formatTaskRecord(data, sourcesMap, queueMap, assocData, latestRecMap, ownersList);
       let formattedNextTask = null;
       if (nextRecurringTask) {
         const nextAssoc = await hydrateTaskAssociations([nextRecurringTask.id], token);
-        formattedNextTask = formatTaskRecord(nextRecurringTask, sourcesMap, queueMap, nextAssoc, latestRecMap);
+        formattedNextTask = formatTaskRecord(nextRecurringTask, sourcesMap, queueMap, nextAssoc, latestRecMap, ownersList);
       }
 
       invalidateTasksCache();

@@ -7,11 +7,9 @@ import {
   ShieldAlert,
   Activity,
   RotateCw,
-  FileCode2,
   Settings,
   LogOut,
   ExternalLink,
-  Sparkles,
   UserCheck,
   Crown,
   X

@@ -1,10 +1,10 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects, hubspotFetchWithRetry } from '../lib/hubspot.js';
 import { getLeadSourcesMap, recordLeadSource, assignDeal, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest, listUsers } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwners, getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwners, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
 import {
     HUBSPOT_HANDLER_PROPERTY,
     getHandlerOptionValue,
@@ -15,6 +15,7 @@ import {
 } from '../lib/hubspotDealHandlers.js';
 import { getDealActivities } from '../lib/dealActivities.js';
 import { resolveStageName, resolvePipelineName } from '../lib/stageResolver.js';
+import { triggerPlaybooksForDealStageChange } from '../lib/stagePlaybooks.js';
 
 let cachedPipelines = null;
 let lastPipelinesCheckTime = 0;
@@ -119,7 +120,7 @@ async function fetchAllDealsFromHubSpot(token) {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const properties = DEAL_PROPERTIES;
 
-    const initialRes = await fetch('https://api.hubapi.com/crm/v3/objects/deals/search', {
+    const initialRes = await hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/deals/search', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -136,7 +137,7 @@ async function fetchAllDealsFromHubSpot(token) {
     }
 
     const total = initialData.total || (initialData.results || []).length;
-    let allResults = [...(initialData.results || [])];
+    const allResults = [...(initialData.results || [])];
 
     if (total > 100) {
         const pageOffsets = [];
@@ -144,24 +145,28 @@ async function fetchAllDealsFromHubSpot(token) {
             pageOffsets.push(offset);
         }
 
-        const remainingPages = await Promise.all(
-            pageOffsets.map(offset =>
-                fetch('https://api.hubapi.com/crm/v3/objects/deals/search', {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({
-                        limit: 100,
-                        after: offset,
-                        sorts: [{ propertyName: 'createdate', direction: 'DESCENDING' }],
-                        properties
-                    })
-                }).then(r => r.json()).catch(() => ({ results: [] }))
-            )
-        );
+        // Batch 4 concurrent pages at a time with retry backoff to prevent HubSpot 429 bursts
+        for (let i = 0; i < pageOffsets.length; i += 4) {
+            const batchOffsets = pageOffsets.slice(i, i + 4);
+            const remainingPages = await Promise.all(
+                batchOffsets.map(offset =>
+                    hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/deals/search', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({
+                            limit: 100,
+                            after: offset,
+                            sorts: [{ propertyName: 'createdate', direction: 'DESCENDING' }],
+                            properties
+                        })
+                    }).then(r => (r.ok ? r.json() : { results: [] })).catch(() => ({ results: [] }))
+                )
+            );
 
-        for (const page of remainingPages) {
-            if (Array.isArray(page.results)) {
-                allResults.push(...page.results);
+            for (const page of remainingPages) {
+                if (Array.isArray(page.results)) {
+                    allResults.push(...page.results);
+                }
             }
         }
     }
@@ -409,7 +414,6 @@ export default async function handler(req, res) {
 
             // Action: Assign Deal(s) to a team member (Two-Way Sync with HubSpot `deal_handled_by`)
             if (req.body?.action === 'assign') {
-                const isSuperAdmin = auth.user?.role === 'super_admin' || auth.user?.role === 'super admin' || auth.user?.role === 'admin';
                 if (!can(auth.user, 'editHandlers', 'deals')) {
                     return res.status(403).json({ error: 'Permission denied. Your user permissions do not allow updating Deal Handled By.' });
                 }
@@ -491,7 +495,6 @@ export default async function handler(req, res) {
                 amount,
                 closedate,
                 hubspot_owner_id,
-                assigned_user_id,
                 assigned_to,
                 assigned_user_email,
                 deal_lead_source,
@@ -669,7 +672,7 @@ export default async function handler(req, res) {
             }
 
             const safeHubSpotFetch = async (url, opts) => {
-                let res = await fetch(url, opts);
+                let res = await hubspotFetchWithRetry(url, opts);
                 if (!res.ok && res.status === 400) {
                     try {
                         const cloned = res.clone();
@@ -704,7 +707,7 @@ export default async function handler(req, res) {
                                 }
                                 if (modified) {
                                     opts.body = JSON.stringify(parsed);
-                                    res = await fetch(url, opts);
+                                    res = await hubspotFetchWithRetry(url, opts);
                                 }
                             }
                         }
@@ -1152,7 +1155,7 @@ export default async function handler(req, res) {
                 let propertiesToUpdate = { ...initialProperties };
                 
                 for (let attempt = 0; attempt < 5; attempt++) {
-                    let res = await fetch(url, {
+                    let res = await hubspotFetchWithRetry(url, {
                         method: 'PATCH',
                         headers: {
                             Authorization: `Bearer ${token}`,
@@ -1260,8 +1263,24 @@ export default async function handler(req, res) {
                 details: { dealId, changes, data }
             });
 
+            let playbookTasks = [];
+            if (oldRecord.dealstage !== newStage) {
+                playbookTasks = await triggerPlaybooksForDealStageChange({
+                    dealId,
+                    dealName: newName || oldRecord.dealname || `Deal #${dealId}`,
+                    oldStageId: oldRecord.dealstage,
+                    newStageId: newStage,
+                    ownerId: properties.hubspot_owner_id !== undefined ? properties.hubspot_owner_id : oldRecord.hubspot_owner_id,
+                    user: auth.user,
+                    token
+                }).catch((pbErr) => {
+                    console.warn('⚠️ [API/Deals] Stage playbook trigger warning:', pbErr.message);
+                    return [];
+                });
+            }
+
             invalidateDealsCache();
-            return res.status(200).json({ success: true, deal: data, changes });
+            return res.status(200).json({ success: true, deal: data, changes, playbookTasks });
         } catch (err) {
             console.error('🔥 [API] Edit deal error:', err);
             return res.status(500).json({ error: err.message || 'Failed to update deal.' });

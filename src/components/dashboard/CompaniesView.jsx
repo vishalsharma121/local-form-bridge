@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { getSourceBadge, getCreatorBadge, getNormalizedSource } from './ContactsView';
 import { 
@@ -24,7 +24,6 @@ import {
   FileText,
   Sparkles,
   Tag,
-  Filter,
   Layers,
   UserCheck,
   ArrowUpDown,
@@ -37,8 +36,7 @@ import {
   Loader2,
   Phone,
   Mail,
-  Calendar,
-  User
+  Calendar
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatShortDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
@@ -119,10 +117,12 @@ export default function CompaniesView({
   companies = [],
   loading = false,
   error = null,
+  globalSearchQuery = '',
+  selectedCompany: externalSelectedCompany,
+  setSelectedCompany: setExternalSelectedCompany,
   onRefreshCompanies,
   onCompanyCreated,
-  onCompanyDeleted,
-  adminKey
+  onCompanyDeleted
 }) {
   const { getAuthHeaders, can } = useAuth();
   const canCreate = can('create', 'companies');
@@ -189,7 +189,7 @@ export default function CompaniesView({
     }
     fetchMetadata();
     return () => { isMounted = false; };
-  }, []);
+  }, [getAuthHeaders]);
 
   // Edit & Delete state
   const [editingCompany, setEditingCompany] = useState(null);
@@ -200,7 +200,9 @@ export default function CompaniesView({
   const [createErrorMsg, setCreateErrorMsg] = useState('');
 
   // Company Details & Activity Modal states
-  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [localSelectedCompany, setLocalSelectedCompany] = useState(null);
+  const selectedCompany = externalSelectedCompany !== undefined ? externalSelectedCompany : localSelectedCompany;
+  const setSelectedCompany = setExternalSelectedCompany || setLocalSelectedCompany;
   const [companyModalTab, setCompanyModalTab] = useState('about');
   const [companyActivities, setCompanyActivities] = useState([]);
   const [companyDetailMeta, setCompanyDetailMeta] = useState(null);
@@ -219,7 +221,7 @@ export default function CompaniesView({
     });
   };
 
-  const fetchActivitiesForCompany = async (companyId) => {
+  const fetchActivitiesForCompany = useCallback(async (companyId) => {
     if (!companyId) return;
     setLoadingActivities(true);
     setActivitiesError('');
@@ -243,19 +245,25 @@ export default function CompaniesView({
     } finally {
       setLoadingActivities(false);
     }
-  };
+  }, [getAuthHeaders]);
 
   useEffect(() => {
     if (selectedCompany && selectedCompany.id) {
-      fetchActivitiesForCompany(selectedCompany.id);
-    } else {
+      const companyId = selectedCompany.id;
+      const timer = setTimeout(() => {
+        fetchActivitiesForCompany(companyId);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => {
       setCompanyActivities([]);
       setCompanyDetailMeta(null);
       setCompanyModalTab('about');
       setActivitySearchQuery('');
       setActivityTypeFilter('ALL');
-    }
-  }, [selectedCompany]);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [selectedCompany, fetchActivitiesForCompany]);
 
   const activityCounts = useMemo(() => {
     const counts = { task: 0, note: 0, email: 0, call: 0, meeting: 0, created: 0 };
@@ -544,8 +552,10 @@ export default function CompaniesView({
     return String(typeVal).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
   };
 
+  const effectiveSearch = searchQuery.trim() !== '' ? searchQuery : (globalSearchQuery || '');
+
   const isFiltered =
-    searchQuery.trim() !== '' ||
+    effectiveSearch.trim() !== '' ||
     selectedSourceFilter !== 'ALL' ||
     selectedIndustryFilter !== 'ALL' ||
     selectedTypeFilter !== 'ALL' ||
@@ -566,7 +576,7 @@ export default function CompaniesView({
 
   const filteredCompanies = useMemo(() => {
     let list = companies.filter((c) => {
-      const q = searchQuery.toLowerCase().trim();
+      const q = effectiveSearch.toLowerCase().trim();
       const matchesQuery =
         !q ||
         (c.name && c.name.toLowerCase().includes(q)) ||
@@ -627,7 +637,7 @@ export default function CompaniesView({
     return list;
   }, [
     companies,
-    searchQuery,
+    effectiveSearch,
     selectedSourceFilter,
     selectedIndustryFilter,
     selectedTypeFilter,

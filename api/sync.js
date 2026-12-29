@@ -12,6 +12,7 @@ import { executeRetryForLog } from '../lib/retryEngine.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can } from '../lib/permissions.js';
 import { reconcileExternalHubSpotActivities } from '../lib/hubspotReconciler.js';
+import { sendDailySalesDigest } from '../lib/slackAlerts.js';
 
 let lastAutoRetryTimestamp = 0;
 const MIN_INTERVAL_MS = 45000; // Minimum 45-second gap between auto-retry runs
@@ -293,11 +294,41 @@ async function handleCronAutoRetry(req, res) {
     }
 }
 
+async function handleSalesDigest(req, res) {
+    const cronSecret = (process.env.CRON_SECRET || '').trim();
+    const bearer = String(req.headers['authorization'] || '');
+    const isCronAuthorized = Boolean(cronSecret && bearer === `Bearer ${cronSecret}`);
+
+    if (!isCronAuthorized) {
+        const auth = await authenticateRequest(req);
+        if (!auth.authenticated) {
+            return res.status(401).json({ success: false, error: 'Unauthorized' });
+        }
+        const role = String(auth.user?.role || '').toLowerCase();
+        if (role !== 'super_admin' && role !== 'admin') {
+            return res.status(403).json({ success: false, error: 'Admin access required.' });
+        }
+    }
+
+    try {
+        const forceTest = req.query?.test === '1' || req.body?.test === true;
+        const result = await sendDailySalesDigest({ forceTest });
+        if (!result.sent) {
+            return res.status(400).json({ success: false, error: result.reason || 'Slack digest not sent.' });
+        }
+        return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+        console.error('❌ [Sync] Sales digest error:', err);
+        return res.status(500).json({ success: false, error: err.message || 'Failed to send Slack digest.' });
+    }
+}
+
 export default async function handler(req, res) {
     try {
         const view = req.query?.view || req.query?.type || (
             req.url.includes('activity') ? 'activity' :
             req.url.includes('cron') ? 'cron' :
+            req.url.includes('digest') ? 'digest' :
             'errors'
         );
 
@@ -306,6 +337,9 @@ export default async function handler(req, res) {
         }
         if (view === 'cron') {
             return await handleCronAutoRetry(req, res);
+        }
+        if (view === 'digest') {
+            return await handleSalesDigest(req, res);
         }
         return await handleSyncErrors(req, res);
     } catch (err) {

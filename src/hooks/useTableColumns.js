@@ -57,28 +57,30 @@ export function useTableColumns(tableKey, columnDefs) {
 
   // Sync when authenticated user profile or saved DB preference changes
   useEffect(() => {
-    if (Array.isArray(serverCols) && serverCols.length > 0) {
-      const next = normalizeColumnSelection(serverCols, columnDefs);
-      setVisibleColumnIds(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Ignore quota errors
-      }
-      return;
-    }
-
-    try {
-      const cached = localStorage.getItem(storageKey);
-      if (cached) {
-        setVisibleColumnIds(normalizeColumnSelection(JSON.parse(cached), columnDefs));
+    const t = setTimeout(() => {
+      if (Array.isArray(serverCols) && serverCols.length > 0) {
+        const next = normalizeColumnSelection(serverCols, columnDefs);
+        setVisibleColumnIds(next);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Ignore quota errors
+        }
         return;
       }
-    } catch {
-      // Ignore storage errors
-    }
 
-    setVisibleColumnIds(normalizeColumnSelection(null, columnDefs));
+      try {
+        const cached = localStorage.getItem(storageKey);
+        if (cached) {
+          setVisibleColumnIds(normalizeColumnSelection(JSON.parse(cached), columnDefs));
+          return;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setVisibleColumnIds(normalizeColumnSelection(null, columnDefs));
+    }, 0);
+    return () => clearTimeout(t);
   }, [serverCols, storageKey, columnDefs]);
 
   const visibleColumns = useMemo(() => {

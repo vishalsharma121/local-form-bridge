@@ -51,12 +51,14 @@ export default function TableSettingsModal({
   const [dragOverIdx, setDragOverIdx] = useState(null);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return undefined;
+    const t = setTimeout(() => {
       setDraftIds(selectedIds);
       setSearchQuery('');
       setDraggedIdx(null);
       setDragOverIdx(null);
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, [isOpen, selectedIds]);
 
   const defMap = useMemo(() => new Map(columnDefs.map(c => [c.id, c])), [columnDefs]);

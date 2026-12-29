@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../context/AuthContext';
 import { getUserEffectivePermissions, formatRole } from '../../../lib/permissions';
@@ -22,8 +22,6 @@ import {
   Search,
   AlertTriangle,
   ShieldCheck,
-  Shield,
-  Sparkles,
   Building2,
   Copy,
   Check,
@@ -32,12 +30,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronRight,
-  Lock,
-  Unlock,
-  CheckSquare,
-  Square,
-  Layers,
-  Settings2
+  CheckSquare
 } from 'lucide-react';
 
 export default function TeamMembersView() {
@@ -110,17 +103,7 @@ export default function TeamMembersView() {
   const [expandAll, setExpandAll] = useState(false);
   const [submittingPerms, setSubmittingPerms] = useState(false);
 
-  useEffect(() => {
-    fetchUsers();
-  }, []);
-
-  const handleCopyEmail = (email, id) => {
-    navigator.clipboard.writeText(email);
-    setCopiedEmailId(id);
-    setTimeout(() => setCopiedEmailId(null), 2000);
-  };
-
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -140,6 +123,19 @@ export default function TeamMembersView() {
     } finally {
       setLoading(false);
     }
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchUsers();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchUsers]);
+
+  const handleCopyEmail = (email, id) => {
+    navigator.clipboard.writeText(email);
+    setCopiedEmailId(id);
+    setTimeout(() => setCopiedEmailId(null), 2000);
   };
 
   const handleSyncNotes = async () => {

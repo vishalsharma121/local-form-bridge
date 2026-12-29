@@ -69,13 +69,11 @@ export default function TaskFocusModal({
     if (!task || isBusy) return;
     setIsBusy(true);
     try {
-      await onCompleteTask(task);
-      setIsEditingNotes(false);
-      if (safeIndex + 1 < total) {
-        onSelectIndex(safeIndex + 1);
-      } else {
-        onSelectIndex(total);
+      if (!isTaskDone) {
+        await onCompleteTask(task);
       }
+      setIsEditingNotes(false);
+      onSelectIndex(safeIndex + 1 < total ? safeIndex + 1 : total);
     } finally {
       setIsBusy(false);
     }
@@ -87,9 +85,7 @@ export default function TaskFocusModal({
     try {
       await onSnoozeTask(task, preset);
       setIsEditingNotes(false);
-      if (safeIndex + 1 < total) {
-        onSelectIndex(safeIndex + 1);
-      }
+      onSelectIndex(safeIndex + 1 < total ? safeIndex + 1 : total);
     } finally {
       setIsBusy(false);
     }
@@ -440,7 +436,8 @@ export default function TaskFocusModal({
                     <Clock className="w-3 h-3" /> Snooze:
                   </span>
                   {[
-                    { key: 'TODAY', label: 'Today' },
+                    { key: 'IN_1_HOUR', label: '+1h' },
+                    { key: 'IN_3_HOURS', label: '+3h' },
                     { key: 'TOMORROW', label: 'Tomorrow' },
                     { key: 'IN_2_BD', label: '+2 BD' }
                   ].map(s => (

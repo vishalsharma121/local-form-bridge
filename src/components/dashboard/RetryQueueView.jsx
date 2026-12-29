@@ -13,8 +13,7 @@ import {
   AlertOctagon,
   XCircle,
   ChevronLeft,
-  ChevronRight,
-  Info
+  ChevronRight
 } from 'lucide-react';
 import { formatDateTime } from '../../utils/dateFilterUtils';
 
@@ -69,7 +68,8 @@ export default function RetryQueueView({
   const pageSize = 10;
 
   useEffect(() => {
-    setCurrentPage(1);
+    const t = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(t);
   }, [searchQuery, activeTab, errorLogs.length]);
 
   const filteredLogs = useMemo(() => {

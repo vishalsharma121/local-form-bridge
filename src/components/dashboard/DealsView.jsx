@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { getSourceBadge, getCreatorBadge, getNormalizedSource } from './ContactsView';
 import {
@@ -35,11 +35,13 @@ import {
   Activity,
   ListTodo,
   RefreshCw,
-  Sparkles,
   User,
   MessageSquare,
   ArrowUpDown,
-  RotateCcw
+  RotateCcw,
+  Flame,
+  LayoutGrid,
+  Table2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { resolveStageName } from '../../utils/stageResolver';
@@ -48,6 +50,8 @@ import { useTableColumns } from '../../hooks/useTableColumns';
 import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
 import SearchableDropdown from '../common/SearchableDropdown';
 import { resolveDealDependentFields, validateDealDependentFields } from '../../utils/dealConditionalRules';
+import DealsKanbanBoard from './DealsKanbanBoard';
+import { getDealColdStatus } from '../../utils/dealHealth';
 
 const DEAL_TABLE_COLUMNS = [
   { id: 'dealname', label: 'Deal Name', defaultVisible: true, pinned: true, description: 'Deal title and HubSpot Deal ID' },
@@ -85,18 +89,23 @@ export default function DealsView({
   pipelines = [],
   loading = false,
   error = null,
+  globalSearchQuery = '',
+  selectedDeal: externalSelectedDeal,
+  setSelectedDeal: setExternalSelectedDeal,
   contacts = [],
   companies = [],
   onRefreshDeals,
   onRefreshContacts,
   onRefreshCompanies,
+  onRefreshTasks,
   onDealCreated,
   onDealDeleted,
   onCompanyCreated,
   onContactCreated,
-  adminKey
+  onScheduleFollowUp
 }) {
   const { user, getAuthHeaders, can, isSuperAdmin } = useAuth();
+  const canCreateTask = can('create', 'tasks');
   const currentUserId = user?.id || user?.userId ? Number(user?.id || user?.userId) : null;
   const canCreate = can('create', 'deals');
   const canEdit = can('edit', 'deals');
@@ -119,6 +128,10 @@ export default function DealsView({
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
   const [leadSourceFilter, setLeadSourceFilter] = useState('ALL');
   const [handlerFilter, setHandlerFilter] = useState('ALL');
+  const [goingColdOnly, setGoingColdOnly] = useState(false);
+  const [viewMode, setViewMode] = useState('table'); // 'table' | 'board'
+  const [movingDealId, setMovingDealId] = useState(null);
+  const [renderNowMs] = useState(() => Date.now());
   const [sortBy, setSortBy] = useState('newest');
   const [selectedDealIds, setSelectedDealIds] = useState([]);
   const [assignDropdownOpenDealId, setAssignDropdownOpenDealId] = useState(null);
@@ -132,10 +145,11 @@ export default function DealsView({
   const [owners, setOwners] = useState([]);
 
   // Resolve default HubSpot owner: logged-in user's matching HubSpot seat first, otherwise Hub Dev (info@starkedge.com)
+  const currentUserEmail = (user?.email || '').toLowerCase().trim();
   const defaultOwnerId = useMemo(() => {
     if (!owners || owners.length === 0) return '';
-    const emailMatch = user?.email
-      ? owners.find(o => (o.email || '').toLowerCase().trim() === user.email.toLowerCase().trim())
+    const emailMatch = currentUserEmail
+      ? owners.find(o => (o.email || '').toLowerCase().trim() === currentUserEmail)
       : null;
     if (emailMatch) return String(emailMatch.id);
 
@@ -145,7 +159,7 @@ export default function DealsView({
       String(o.id) === '665213'
     );
     return String(hubDev?.id || owners[0].id);
-  }, [owners, user?.email]);
+  }, [owners, currentUserEmail]);
   const [dealTypes, setDealTypes] = useState([
     { value: '', label: '-- Select Deal Type --' },
     { value: 'newbusiness', label: 'New Business' },
@@ -264,7 +278,7 @@ export default function DealsView({
     }
     fetchMetadata();
     return () => { isMounted = false; };
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, getAuthHeaders]);
 
   // Active pipelines from HubSpot API (with fallback if empty, prioritizing Upwork as default)
   const activePipelines = useMemo(() => {
@@ -305,7 +319,7 @@ export default function DealsView({
   }, [activePipelines]);
 
   // Helper to resolve human-readable pipeline label
-  const getPipelineLabel = (pipeId) => {
+  const getPipelineLabel = useCallback((pipeId) => {
     if (!pipeId) return 'Sales Pipeline';
     const found = activePipelines.find(p => p.id === pipeId || (p.id === 'default' && pipeId === 'default'));
     if (found) return found.label;
@@ -314,10 +328,10 @@ export default function DealsView({
       .replace(/^hs-/, '')
       .replace(/-/g, ' ')
       .replace(/\b\w/g, l => l.toUpperCase());
-  };
+  }, [activePipelines]);
 
   // Helper to format stage badge with dynamic label and color
-  const getStageBadge = (stageId, pipeId) => {
+  const getStageBadge = (stageId) => {
     const label = resolveStageName(stageId, activePipelines) || 'Unknown';
 
     const lower = (stageId || '').toLowerCase();
@@ -577,7 +591,9 @@ export default function DealsView({
   };
 
   // View deal details modal state
-  const [selectedDeal, setSelectedDeal] = useState(null);
+  const [localSelectedDeal, setLocalSelectedDeal] = useState(null);
+  const selectedDeal = externalSelectedDeal !== undefined ? externalSelectedDeal : localSelectedDeal;
+  const setSelectedDeal = setExternalSelectedDeal || setLocalSelectedDeal;
 
   // Helper to resolve human-readable owner name
   const getOwnerName = (ownerId) => {
@@ -636,7 +652,7 @@ export default function DealsView({
     });
   };
 
-  const fetchActivitiesForDeal = async (dealId) => {
+  const fetchActivitiesForDeal = useCallback(async (dealId) => {
     if (!dealId) return;
     setLoadingActivities(true);
     setActivitiesError('');
@@ -653,18 +669,24 @@ export default function DealsView({
     } finally {
       setLoadingActivities(false);
     }
-  };
+  }, [getAuthHeaders]);
 
   useEffect(() => {
     if (selectedDeal && selectedDeal.id) {
-      fetchActivitiesForDeal(selectedDeal.id);
-    } else {
+      const dealId = selectedDeal.id;
+      const timer = setTimeout(() => {
+        fetchActivitiesForDeal(dealId);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => {
       setDealActivities([]);
       setDealModalTab('about');
       setActivitySearchQuery('');
       setActivityTypeFilter('ALL');
-    }
-  }, [selectedDeal]);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [selectedDeal, fetchActivitiesForDeal]);
 
   const filteredActivities = useMemo(() => {
     return dealActivities.filter(act => {
@@ -769,6 +791,60 @@ export default function DealsView({
     setActionSuccess('');
   };
 
+  const handleMoveDealStage = async (deal, targetStageId) => {
+    if (!canEdit || !deal || !targetStageId || String(deal.dealstage) === String(targetStageId)) return;
+    const depFields = resolveDealDependentFields(deal.pipeline, targetStageId, activePipelines);
+    const depCheck = validateDealDependentFields(deal, depFields);
+    if (!depCheck.valid) {
+      handleStartEditDeal({ ...deal, dealstage: targetStageId });
+      setActionError(`Additional details required for "${resolveStageName(targetStageId, activePipelines)}": ${depCheck.errorMessage}`);
+      return;
+    }
+
+    const prevStage = deal.dealstage;
+    setMovingDealId(deal.id);
+    setAssignStatusMsg(null);
+    if (typeof setDeals === 'function') {
+      setDeals(prev => (prev || []).map(item => (item.id === deal.id ? { ...item, dealstage: targetStageId } : item)));
+    }
+    try {
+      const res = await fetch('/api/deals', {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: deal.id,
+          dealname: deal.dealname,
+          pipeline: deal.pipeline,
+          dealstage: targetStageId
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || data.message || 'Failed to update deal stage in HubSpot.');
+      }
+      const pbCount = Array.isArray(data.playbookTasks) ? data.playbookTasks.length : 0;
+      setAssignStatusMsg({
+        type: 'success',
+        text: pbCount > 0
+          ? `Moved "${deal.dealname}" → ${resolveStageName(targetStageId, activePipelines)} (+${pbCount} playbook task created)`
+          : `Moved "${deal.dealname}" → ${resolveStageName(targetStageId, activePipelines)}`
+      });
+      if (pbCount > 0 && onRefreshTasks) {
+        onRefreshTasks();
+      }
+    } catch (err) {
+      if (typeof setDeals === 'function') {
+        setDeals(prev => (prev || []).map(item => (item.id === deal.id ? { ...item, dealstage: prevStage } : item)));
+      }
+      setAssignStatusMsg({
+        type: 'error',
+        text: err.message || 'Failed to move deal stage.'
+      });
+    } finally {
+      setMovingDealId(null);
+    }
+  };
+
   const handleEditPipelineChange = (newPipeId) => {
     const targetPipe = activePipelines.find(p => p.id === newPipeId) || activePipelines[0];
     const firstStage = targetPipe?.stages[0]?.id || 'appointmentscheduled';
@@ -869,7 +945,14 @@ export default function DealsView({
         setSelectedDeal(prev => (prev ? { ...prev, ...updatedFields } : prev));
       }
 
-      setActionSuccess('Deal updated successfully in HubSpot CRM!');
+      setActionSuccess(
+        Array.isArray(data.playbookTasks) && data.playbookTasks.length > 0
+          ? `Deal updated & ${data.playbookTasks.length} stage playbook follow-up task created!`
+          : 'Deal updated successfully in HubSpot CRM!'
+      );
+      if (Array.isArray(data.playbookTasks) && data.playbookTasks.length > 0 && onRefreshTasks) {
+        onRefreshTasks();
+      }
       setTimeout(() => {
         setEditingDeal(null);
         setActionSuccess('');
@@ -979,7 +1062,8 @@ export default function DealsView({
 
   // Whenever the activePipelines or defaultUpworkPipeline resolves, ensure Upwork is defaulted
   useEffect(() => {
-    if (defaultUpworkPipeline) {
+    if (!defaultUpworkPipeline) return;
+    const timer = setTimeout(() => {
       setNewDealData(prev => {
         if (!prev.pipeline || prev.pipeline === 'default') {
           return {
@@ -990,20 +1074,25 @@ export default function DealsView({
         }
         return prev;
       });
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [defaultUpworkPipeline]);
 
   // Whenever HubSpot owners load, default Deal owner to Hub Dev (or user's matching owner) if unset
   useEffect(() => {
     if (!defaultOwnerId) return;
-    setNewDealData(prev => (
-      prev.hubspot_owner_id ? prev : { ...prev, hubspot_owner_id: defaultOwnerId }
-    ));
+    const timer = setTimeout(() => {
+      setNewDealData(prev => (
+        prev.hubspot_owner_id ? prev : { ...prev, hubspot_owner_id: defaultOwnerId }
+      ));
+    }, 0);
+    return () => clearTimeout(timer);
   }, [defaultOwnerId]);
 
   // Whenever the authenticated user is known/loaded, ensure newDealData defaults to the creator
   useEffect(() => {
-    if (currentUserId) {
+    if (!currentUserId) return;
+    const timer = setTimeout(() => {
       setNewDealData(prev => {
         if (!prev.assigned_user_ids || prev.assigned_user_ids.length === 0) {
           return {
@@ -1014,7 +1103,8 @@ export default function DealsView({
         }
         return prev;
       });
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [currentUserId]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createSuccessMsg, setCreateSuccessMsg] = useState('');
@@ -1082,31 +1172,6 @@ export default function DealsView({
     }
     return null;
   }, [allAvailableCompanies, newDealData.companyId, newDealData.companyName]);
-
-  // Real-time quick company duplicate detection
-  const quickCompanyTypedName = (quickCompanyData.name || '').trim().toLowerCase();
-  const quickCompanyTypedDomain = (quickCompanyData.domain || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/\/.*$/, '');
-
-  const quickCompanyExistingMatch = useMemo(() => {
-    if (!quickCompanyTypedName && !quickCompanyTypedDomain) return null;
-    return allAvailableCompanies.find(c => {
-      const cName = (c.name || '').trim().toLowerCase();
-      const cDomain = (c.domain || '')
-        .trim()
-        .toLowerCase()
-        .replace(/^https?:\/\//, '')
-        .replace(/^www\./, '')
-        .replace(/\/.*$/, '');
-      const isNameMatch = quickCompanyTypedName && (cName === quickCompanyTypedName || (quickCompanyTypedName.length >= 3 && cName.includes(quickCompanyTypedName)));
-      const isDomainMatch = quickCompanyTypedDomain && (cDomain === quickCompanyTypedDomain || (quickCompanyTypedDomain.length >= 3 && cDomain.includes(quickCompanyTypedDomain)));
-      return isNameMatch || isDomainMatch;
-    }) || null;
-  }, [allAvailableCompanies, quickCompanyTypedName, quickCompanyTypedDomain]);
 
   // Open Quick Create Company
   const openQuickCreateCompany = (prefillName = '') => {
@@ -1182,12 +1247,12 @@ export default function DealsView({
   useEffect(() => {
     const q = contactSearchText.trim();
     if (!isContactDropdownOpen || q.length < 2) {
-      setIsSearchingContacts(false);
-      return;
+      const resetTimer = setTimeout(() => setIsSearchingContacts(false), 0);
+      return () => clearTimeout(resetTimer);
     }
 
     const controller = new AbortController();
-    setIsSearchingContacts(true);
+    const startTimer = setTimeout(() => setIsSearchingContacts(true), 0);
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(
@@ -1221,10 +1286,11 @@ export default function DealsView({
     }, 250);
 
     return () => {
+      clearTimeout(startTimer);
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isContactDropdownOpen, contactSearchText]);
+  }, [isContactDropdownOpen, contactSearchText, getAuthHeaders]);
 
   // Merge prop contacts, session-created contacts, and live HubSpot search matches
   const allAvailableContacts = useMemo(() => {
@@ -1269,21 +1335,6 @@ export default function DealsView({
     if (!newDealData.contactId) return null;
     return allAvailableContacts.find(c => String(c.id) === String(newDealData.contactId)) || null;
   }, [allAvailableContacts, newDealData.contactId]);
-
-  // Real-time quick contact duplicate detection
-  const quickContactTypedEmail = (quickContactData.email || '').trim().toLowerCase();
-  const quickContactTypedName = (quickContactData.name || '').trim().toLowerCase();
-
-  const quickContactExistingMatch = useMemo(() => {
-    if (!quickContactTypedEmail && !quickContactTypedName) return null;
-    return allAvailableContacts.find(c => {
-      const cEmail = (c.email || '').trim().toLowerCase();
-      const cName = (c.name || '').trim().toLowerCase();
-      const emailMatch = quickContactTypedEmail && cEmail === quickContactTypedEmail;
-      const nameMatch = quickContactTypedName && quickContactTypedName.length >= 3 && cName === quickContactTypedName;
-      return emailMatch || nameMatch;
-    }) || null;
-  }, [allAvailableContacts, quickContactTypedEmail, quickContactTypedName]);
 
   // Open Quick Create modal/form
   const openQuickCreate = (prefillName = '') => {
@@ -1479,13 +1530,23 @@ export default function DealsView({
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   }, [dealFilterStats.leadSources, dealLeadSources]);
 
+  const goingColdCount = useMemo(() => {
+    return deals.filter(d => {
+      const stageLabel = resolveStageName(d.dealstage, activePipelines) || '';
+      return getDealColdStatus(d, stageLabel, renderNowMs).isCold;
+    }).length;
+  }, [deals, activePipelines, renderNowMs]);
+
+  const effectiveSearch = searchQuery.trim() !== '' ? searchQuery : (globalSearchQuery || '');
+
   const isFiltered =
-    searchQuery.trim() !== '' ||
+    effectiveSearch.trim() !== '' ||
     pipelineFilter !== 'ALL' ||
     stageFilter !== 'ALL' ||
     selectedSourceFilter !== 'ALL' ||
     leadSourceFilter !== 'ALL' ||
     handlerFilter !== 'ALL' ||
+    goingColdOnly ||
     sortBy !== 'newest';
 
   const handleClearAllFilters = () => {
@@ -1495,6 +1556,7 @@ export default function DealsView({
     setSelectedSourceFilter('ALL');
     setLeadSourceFilter('ALL');
     setHandlerFilter('ALL');
+    setGoingColdOnly(false);
     setSortBy('newest');
     setCurrentPage(1);
   };
@@ -1502,15 +1564,16 @@ export default function DealsView({
   // Filtered and sorted deals
   const filteredDeals = useMemo(() => {
     let list = deals.filter((d) => {
-      const q = searchQuery.toLowerCase().trim();
+      const q = effectiveSearch.toLowerCase().trim();
       const pipeLabel = getPipelineLabel(d.pipeline).toLowerCase();
+      const stageLabel = resolveStageName(d.dealstage, activePipelines) || '';
       const matchesQuery =
         !q ||
         (d.dealname && d.dealname.toLowerCase().includes(q)) ||
         (d.pipeline && d.pipeline.toLowerCase().includes(q)) ||
         pipeLabel.includes(q) ||
         (d.dealstage && d.dealstage.toLowerCase().includes(q)) ||
-        (resolveStageName(d.dealstage, activePipelines) || '').toLowerCase().includes(q) ||
+        stageLabel.toLowerCase().includes(q) ||
         (d.hubspot_lead_source && d.hubspot_lead_source.toLowerCase().includes(q)) ||
         (d.assigned_to && d.assigned_to.toLowerCase().includes(q));
 
@@ -1539,7 +1602,9 @@ export default function DealsView({
               (d.assigned_user_id && String(d.assigned_user_id) === String(handlerFilter)) ||
               (d.assigned_to && d.assigned_to.toLowerCase().includes(String(handlerFilter).toLowerCase()));
 
-      return matchesQuery && matchesPipeline && matchesStage && matchesSource && matchesLeadSource && matchesHandler;
+      const matchesCold = !goingColdOnly || getDealColdStatus(d, stageLabel, renderNowMs).isCold;
+
+      return matchesQuery && matchesPipeline && matchesStage && matchesSource && matchesLeadSource && matchesHandler && matchesCold;
     });
 
     list = [...list].sort((a, b) => {
@@ -1552,7 +1617,7 @@ export default function DealsView({
     });
 
     return list;
-  }, [deals, searchQuery, pipelineFilter, stageFilter, selectedSourceFilter, leadSourceFilter, handlerFilter, sortBy, activePipelines]);
+  }, [deals, effectiveSearch, pipelineFilter, stageFilter, selectedSourceFilter, leadSourceFilter, handlerFilter, goingColdOnly, renderNowMs, sortBy, activePipelines, getPipelineLabel]);
 
   const totalPages = Math.ceil(filteredDeals.length / pageSize) || 1;
   const paginatedDeals = useMemo(() => {
@@ -1908,11 +1973,35 @@ export default function DealsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <TableSettingsButton
-              onClick={() => setIsSettingsOpen(true)}
-              visibleCount={visibleColumns.length}
-              totalCount={DEAL_TABLE_COLUMNS.length}
-            />
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                  viewMode === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('board')}
+                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                  viewMode === 'board' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-[#EE3124]" />
+                <span>Board</span>
+              </button>
+            </div>
+            {viewMode === 'table' && (
+              <TableSettingsButton
+                onClick={() => setIsSettingsOpen(true)}
+                visibleCount={visibleColumns.length}
+                totalCount={DEAL_TABLE_COLUMNS.length}
+              />
+            )}
             {canCreate && (
               <button
                 onClick={handleOpenCreateModal}
@@ -2055,6 +2144,23 @@ export default function DealsView({
               <option value="name_asc">Name (A-Z)</option>
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setGoingColdOnly(prev => !prev);
+              setCurrentPage(1);
+            }}
+            className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+              goingColdOnly
+                ? 'bg-amber-100 border-amber-300 text-amber-900 shadow-2xs'
+                : 'bg-slate-50 hover:bg-amber-50/70 border-slate-200/80 text-slate-700'
+            }`}
+            title="Show open deals with 3+ days since last client reply or creation"
+          >
+            <Flame className={`w-3.5 h-3.5 ${goingColdOnly ? 'text-amber-700' : 'text-amber-500'}`} />
+            <span>Going Cold ({goingColdCount})</span>
+          </button>
         </div>
       </div>
 
@@ -2241,7 +2347,26 @@ export default function DealsView({
           </div>
         )}
 
-        {!loading && !error && filteredDeals.length > 0 && (
+        {!loading && !error && filteredDeals.length > 0 && viewMode === 'board' && (
+          <DealsKanbanBoard
+            deals={filteredDeals}
+            pipelines={activePipelines}
+            selectedPipelineId={pipelineFilter}
+            onSelectPipeline={(pid) => {
+              setPipelineFilter(pid);
+              setStageFilter('ALL');
+            }}
+            onSelectDeal={(d) => { setSelectedDeal(d); setDealModalTab('about'); }}
+            onMoveDealStage={handleMoveDealStage}
+            onScheduleFollowUp={onScheduleFollowUp}
+            getHandlerBadge={getHandlerBadge}
+            canEdit={canEdit}
+            canCreateTask={canCreateTask}
+            movingDealId={movingDealId}
+          />
+        )}
+
+        {!loading && !error && filteredDeals.length > 0 && viewMode === 'table' && (
           <>
             <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
               <table className="w-full text-left text-xs">
@@ -2282,7 +2407,8 @@ export default function DealsView({
                   {paginatedDeals.map((d) => {
                     const renderDealCell = (colId) => {
                       switch (colId) {
-                        case 'dealname':
+                        case 'dealname': {
+                          const cold = getDealColdStatus(d, resolveStageName(d.dealstage, activePipelines) || '', renderNowMs);
                           return (
                             <td key={colId} className="px-4 py-3.5 font-bold text-slate-900">
                               <div className="flex items-center gap-3">
@@ -2290,13 +2416,24 @@ export default function DealsView({
                                   <Briefcase className="w-4 h-4" />
                                 </div>
                                 <div className="min-w-0">
-                                  <span
-                                    onClick={() => setSelectedDeal(d)}
-                                    className="truncate max-w-[200px] font-extrabold block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer hover:underline"
-                                    title="Click to view deal details"
-                                  >
-                                    {d.dealname || '—'}
-                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      onClick={() => setSelectedDeal(d)}
+                                      className="truncate max-w-[200px] font-extrabold block text-slate-900 text-xs sm:text-sm hover:text-amber-600 transition-colors cursor-pointer hover:underline"
+                                      title="Click to view deal details"
+                                    >
+                                      {d.dealname || '—'}
+                                    </span>
+                                    {cold.isCold && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border inline-flex items-center gap-0.5 shrink-0 ${cold.badgeClass}`}
+                                        title={`Open deal with ${cold.daysSilent} days since last client reply/creation`}
+                                      >
+                                        <Flame className="w-2.5 h-2.5" />
+                                        {cold.daysSilent}d
+                                      </span>
+                                    )}
+                                  </div>
                                   <span className="text-[10px] text-slate-400 font-medium block truncate max-w-[180px]">
                                     {d.id ? `ID #${d.id}` : 'HubSpot Sales Pipeline'}
                                   </span>
@@ -2304,6 +2441,7 @@ export default function DealsView({
                               </div>
                             </td>
                           );
+                        }
                         case 'handled_by':
                           return (
                             <td key={colId} className="px-4 py-3.5 whitespace-nowrap">
@@ -4652,6 +4790,21 @@ export default function DealsView({
               </a>
 
               <div className="flex items-center gap-2">
+                {canCreateTask && onScheduleFollowUp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = selectedDeal;
+                      setSelectedDeal(null);
+                      onScheduleFollowUp({ deal: d });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#007a8c] bg-teal-50 hover:bg-[#00A389] hover:text-white border border-teal-200 transition-colors cursor-pointer"
+                  >
+                    <ListTodo className="w-3.5 h-3.5" />
+                    <span>+ Follow-up Task</span>
+                  </button>
+                )}
+
                 {canEdit && (
                   <button
                     type="button"

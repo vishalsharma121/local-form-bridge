@@ -1,10 +1,11 @@
-import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects } from '../lib/hubspot.js';
+import { getHubSpotToken, MISSING_TOKEN_ERROR, fetchMissingRecentHubSpotObjects, hubspotFetchWithRetry } from '../lib/hubspot.js';
 import { getLeadSourcesMap, recordLeadSource, removeLeadSource } from '../lib/leadSourceTracker.js';
 import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
 import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { sendNewLeadSlackPing } from '../lib/slackAlerts.js';
 
 function sanitizeAndValidatePhone(rawPhone) {
     if (rawPhone === undefined || rawPhone === null) return { valid: true, phone: undefined };
@@ -27,6 +28,28 @@ const CONTACTS_CACHE_TTL_MS = 120 * 1000; // 2 minutes
 const contactsQueryCache = new Map();
 let contactStatsCache = null;
 let contactStatsCacheTime = 0;
+
+// Lightweight IP rate limit for unauthenticated public form submissions (5 per 5 min)
+const publicFormRateMap = new Map();
+const PUBLIC_RATE_WINDOW_MS = 5 * 60 * 1000;
+const PUBLIC_RATE_MAX_REQUESTS = 5;
+
+function checkPublicFormRateLimit(req) {
+    const xff = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+    const ip = xff || req?.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const entry = publicFormRateMap.get(ip);
+    if (!entry || (now - entry.windowStart) > PUBLIC_RATE_WINDOW_MS) {
+        if (publicFormRateMap.size > 500) publicFormRateMap.clear();
+        publicFormRateMap.set(ip, { windowStart: now, count: 1 });
+        return { allowed: true };
+    }
+    if (entry.count >= PUBLIC_RATE_MAX_REQUESTS) {
+        return { allowed: false };
+    }
+    entry.count++;
+    return { allowed: true };
+}
 
 function invalidateContactsCache() {
     contactsQueryCache.clear();
@@ -185,16 +208,16 @@ async function hydrateContactAssociations(contactIds, token) {
 
     try {
         const [compRes, dealRes] = await Promise.all([
-            fetch('https://api.hubapi.com/crm/v3/associations/contacts/companies/batch/read', {
+            hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/associations/contacts/companies/batch/read', {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({ inputs })
-            }).then(r => r.json()).catch(() => ({ results: [] })),
-            fetch('https://api.hubapi.com/crm/v3/associations/contacts/deals/batch/read', {
+            }).then(r => (r.ok ? r.json() : { results: [] })).catch(() => ({ results: [] })),
+            hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/associations/contacts/deals/batch/read', {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({ inputs })
-            }).then(r => r.json()).catch(() => ({ results: [] }))
+            }).then(r => (r.ok ? r.json() : { results: [] })).catch(() => ({ results: [] }))
         ]);
 
         for (const item of (compRes.results || [])) {
@@ -282,7 +305,7 @@ async function searchContactsInHubSpot(token, { page = 1, limit = 10, search = '
         body.filterGroups = [{ filters }];
     }
 
-    const res = await fetch('https://api.hubapi.com/crm/v3/objects/contacts/search', {
+    const res = await hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/contacts/search', {
         method: 'POST',
         headers,
         body: JSON.stringify(body)
@@ -321,7 +344,7 @@ async function fetchContactsBySourceFromHubSpot(token, sourcesMap, targetSource,
 
     for (let i = 0; i < candidateIds.length; i += 100) {
         const chunk = candidateIds.slice(i, i + 100);
-        const res = await fetch('https://api.hubapi.com/crm/v3/objects/contacts/batch/read', {
+        const res = await hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/contacts/batch/read', {
             method: 'POST',
             headers,
             body: JSON.stringify({
@@ -435,7 +458,7 @@ async function computeContactChannelStats(token, sourcesMap, knownCrmTotal = nul
             let webCount = 0;
             for (let i = 0; i < portalOrWebIds.length; i += 100) {
                 const chunk = portalOrWebIds.slice(i, i + 100);
-                const res = await fetch('https://api.hubapi.com/crm/v3/objects/contacts/batch/read', {
+                const res = await hubspotFetchWithRetry('https://api.hubapi.com/crm/v3/objects/contacts/batch/read', {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
@@ -639,6 +662,19 @@ export default async function handler(req, res) {
         try {
             console.log('🐞 [API] /api/contacts (POST) called');
 
+            const auth = await authenticateRequest(req);
+            if (!auth.authenticated && !req.headers['x-admin-key']) {
+                const bodyObj = req.body || {};
+                if (bodyObj.website_url || bodyObj._gotcha || bodyObj.honeypot) {
+                    console.warn('🛡️ [API/Contacts] Bot honeypot triggered on public lead submission.');
+                    return res.status(200).json({ success: true, message: 'Submission received.' });
+                }
+                const rate = checkPublicFormRateLimit(req);
+                if (!rate.allowed) {
+                    return res.status(429).json({ error: 'Too many submissions from this network. Please wait a few minutes and try again.' });
+                }
+            }
+
             const { 
                 name, 
                 firstname: reqFirstname,
@@ -706,7 +742,6 @@ export default async function handler(req, res) {
                 'Content-Type': 'application/json',
             };
 
-            const auth = await authenticateRequest(req);
             if (auth.authenticated && !can(auth.user, 'create', 'contacts')) {
                 return res.status(403).json({ error: 'Permission denied. Your user permissions do not allow creating contacts.' });
             }
@@ -777,7 +812,7 @@ export default async function handler(req, res) {
             }
 
             const safeFetch = async (url, opts) => {
-                let res = await fetch(url, opts);
+                let res = await hubspotFetchWithRetry(url, opts);
                 let attempts = 0;
                 while (!res.ok && res.status === 400 && attempts < 3) {
                     attempts++;
@@ -816,7 +851,7 @@ export default async function handler(req, res) {
                                 }
                                 if (modified) {
                                     opts.body = JSON.stringify(parsed);
-                                    res = await fetch(url, opts);
+                                    res = await hubspotFetchWithRetry(url, opts);
                                     continue;
                                 }
                             }
@@ -1444,6 +1479,15 @@ export default async function handler(req, res) {
             };
 
             invalidateContactsCache();
+            if (!auth.authenticated) {
+                sendNewLeadSlackPing({
+                    name: formattedContact.name,
+                    email: formattedContact.email,
+                    phone: formattedContact.phone,
+                    subject: formattedContact.subject,
+                    source: effectiveLeadSource
+                }).catch(() => {});
+            }
             return res.status(200).json({
                 ...data,
                 action,

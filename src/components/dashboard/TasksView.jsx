@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckSquare,
@@ -282,7 +282,9 @@ export default function TasksView({
   onRefreshTasks,
   onTaskCreated,
   onTaskDeleted,
-  onTemplatesSaved
+  onTemplatesSaved,
+  draftTaskPrefill = null,
+  onDraftConsumed
 }) {
   const { user, getAuthHeaders, can } = useAuth();
   const canCreate = can('create', 'tasks');
@@ -396,7 +398,26 @@ export default function TasksView({
   const [newTemplateName, setNewTemplateName] = useState('');
   const [showSaveTemplateInput, setShowSaveTemplateInput] = useState(false);
   const [bulkPanel, setBulkPanel] = useState(''); // '' | 'snooze' | 'owner' | 'queue' | 'delete'
-  const [snoozeRowMenuId, setSnoozeRowMenuId] = useState('');
+  const [snoozeMenu, setSnoozeMenu] = useState(null); // { task, left, top, bottom }
+  const snoozeMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!snoozeMenu) return;
+    const onOutside = (e) => {
+      if (snoozeMenuRef.current && !snoozeMenuRef.current.contains(e.target)) {
+        setSnoozeMenu(null);
+      }
+    };
+    const onClose = () => setSnoozeMenu(null);
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('resize', onClose);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [snoozeMenu]);
 
   const savedViewsKey = `lfb_task_views_${myUserId || 'guest'}`;
   const [savedViews, setSavedViews] = useState(() => {
@@ -417,6 +438,23 @@ export default function TasksView({
   const selectedTask = externalSelectedTask !== undefined ? externalSelectedTask : localSelectedTask;
   const setSelectedTask = setExternalSelectedTask || setLocalSelectedTask;
   const [togglingTaskIds, setTogglingTaskIds] = useState(() => new Set());
+  const [actionFeedback, setActionFeedback] = useState(null); // { id, kind: 'success' | 'error' | 'info', title, subtitle, task, prevStatus, undoStatus }
+  const actionTimerRef = useRef(null);
+
+  const showActionFeedback = useCallback((payload) => {
+    if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
+    const id = Date.now();
+    setActionFeedback({ id, ...payload });
+    actionTimerRef.current = setTimeout(() => {
+      setActionFeedback(prev => (prev && prev.id === id ? null : prev));
+    }, payload?.kind === 'error' ? 9000 : 7000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
+    };
+  }, []);
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [deletingTask, setDeletingTask] = useState(null);
@@ -430,7 +468,7 @@ export default function TasksView({
   const tzLabel = useMemo(() => getLocalTzLabel(), []);
   const duePresetOptions = useMemo(() => buildDuePresetOptions(), []);
 
-  const buildEmptyTaskForm = () => ({
+  const buildEmptyTaskForm = useCallback(() => ({
     subject: '',
     body: '',
     status: 'NOT_STARTED',
@@ -449,7 +487,7 @@ export default function TasksView({
     contactIds: [],
     companyIds: [],
     dealIds: []
-  });
+  }), [defaultOwnerId]);
 
   const [taskForm, setTaskForm] = useState(buildEmptyTaskForm);
 
@@ -915,6 +953,71 @@ export default function TasksView({
     setIsTaskDrawerOpen(true);
   };
 
+  const openFollowUpFromTask = (sourceTask) => {
+    if (!sourceTask || !canCreate) return;
+    setActionFeedback(null);
+    setEditingTask(null);
+    setSelectedTemplateId('');
+    setShowSaveTemplateInput(false);
+    setNewTemplateName('');
+    const contactIds = Array.isArray(sourceTask.associatedContactIds) ? sourceTask.associatedContactIds : [];
+    const companyIds = Array.isArray(sourceTask.associatedCompanyIds) ? sourceTask.associatedCompanyIds : [];
+    const dealIds = Array.isArray(sourceTask.associatedDealIds) ? sourceTask.associatedDealIds : [];
+    const assocCount = contactIds.length + companyIds.length + dealIds.length;
+    setTaskForm({
+      ...buildEmptyTaskForm(),
+      subject: sourceTask.subject ? `Follow up: ${sourceTask.subject}` : '',
+      taskType: sourceTask.taskType || 'TODO',
+      priority: sourceTask.priority || 'NONE',
+      duePreset: 'IN_2_BD',
+      dueDateOnly: computeDueDateStrForPreset('IN_2_BD'),
+      dueTime: '08:00',
+      hubspot_owner_id: sourceTask.hubspot_owner_id || defaultOwnerId || '__NONE__',
+      queueIds: Array.isArray(sourceTask.queueIds) ? sourceTask.queueIds : [],
+      contactIds,
+      companyIds,
+      dealIds
+    });
+    setIsAssociateExpanded(assocCount > 0);
+    setFormError('');
+    setFormSuccess('');
+    setIsTaskDrawerOpen(true);
+  };
+
+  useEffect(() => {
+    if (!draftTaskPrefill || !canCreate) return undefined;
+    const timer = setTimeout(() => {
+      setActionFeedback(null);
+      setEditingTask(null);
+      setSelectedTemplateId('');
+      setShowSaveTemplateInput(false);
+      setNewTemplateName('');
+      const contactIds = Array.isArray(draftTaskPrefill.contactIds) ? draftTaskPrefill.contactIds : [];
+      const companyIds = Array.isArray(draftTaskPrefill.companyIds) ? draftTaskPrefill.companyIds : [];
+      const dealIds = Array.isArray(draftTaskPrefill.dealIds) ? draftTaskPrefill.dealIds : [];
+      const assocCount = contactIds.length + companyIds.length + dealIds.length;
+      setTaskForm({
+        ...buildEmptyTaskForm(),
+        subject: draftTaskPrefill.subject || '',
+        taskType: draftTaskPrefill.taskType || 'TODO',
+        priority: draftTaskPrefill.priority || 'MEDIUM',
+        duePreset: 'IN_2_BD',
+        dueDateOnly: computeDueDateStrForPreset('IN_2_BD'),
+        dueTime: '08:00',
+        hubspot_owner_id: draftTaskPrefill.hubspot_owner_id || defaultOwnerId || '__NONE__',
+        contactIds,
+        companyIds,
+        dealIds
+      });
+      setIsAssociateExpanded(assocCount > 0);
+      setFormError('');
+      setFormSuccess('');
+      setIsTaskDrawerOpen(true);
+      if (onDraftConsumed) onDraftConsumed();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [draftTaskPrefill, canCreate, defaultOwnerId, buildEmptyTaskForm, onDraftConsumed]);
+
   const applyTemplateToForm = (tplId) => {
     setSelectedTemplateId(tplId);
     const tpl = effectiveTemplates.find(item => String(item.id) === String(tplId));
@@ -977,9 +1080,16 @@ export default function TasksView({
 
   const handleQuickSnooze = async (taskObj, preset) => {
     if (!canEdit || !taskObj) return;
-    const nextDateStr = computeDueDateStrForPreset(preset);
-    const nextDueIso = combineDateAndTimeToIso(nextDateStr, '08:00');
-    setSnoozeRowMenuId('');
+    let nextDueIso;
+    if (preset === 'IN_1_HOUR') {
+      nextDueIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    } else if (preset === 'IN_3_HOURS') {
+      nextDueIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+    } else {
+      const nextDateStr = computeDueDateStrForPreset(preset);
+      nextDueIso = combineDateAndTimeToIso(nextDateStr, '08:00');
+    }
+    setSnoozeMenu(null);
     try {
       const res = await fetch('/api/tasks', {
         method: 'PUT',
@@ -987,13 +1097,25 @@ export default function TasksView({
         body: JSON.stringify({ id: taskObj.id, dueDate: nextDueIso })
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.formattedTask && typeof setTasks === 'function') {
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Failed to reschedule task.');
+      }
+      if (data.formattedTask && typeof setTasks === 'function') {
         setTasks(prev => prev.map(item => (item.id === taskObj.id ? data.formattedTask : item)));
         setFocusQueueTasks(prev => prev.map(item => (item.id === taskObj.id ? data.formattedTask : item)));
         if (selectedTask?.id === taskObj.id) setSelectedTask(data.formattedTask);
       }
-    } catch {
-      // Non-blocking fallback
+      showActionFeedback({
+        kind: 'info',
+        title: `Rescheduled: ${taskObj.subject}`,
+        subtitle: `Due updated to ${formatDateTime(nextDueIso)} in HubSpot`
+      });
+    } catch (err) {
+      showActionFeedback({
+        kind: 'error',
+        title: 'Could not reschedule task',
+        subtitle: err.message || 'HubSpot rejected the due date update.'
+      });
     }
   };
 
@@ -1115,9 +1237,9 @@ export default function TasksView({
     setIsTaskDrawerOpen(true);
   };
 
-  const handleToggleComplete = async (t) => {
-    if (!canEdit || togglingTaskIds.has(t.id)) return;
-    const nextStatus = t.status === 'COMPLETED' ? 'NOT_STARTED' : 'COMPLETED';
+  const handleToggleComplete = async (t, overrideStatus = null) => {
+    if (!canEdit || !t || togglingTaskIds.has(t.id)) return;
+    const nextStatus = overrideStatus || (t.status === 'COMPLETED' ? 'NOT_STARTED' : 'COMPLETED');
     setTogglingTaskIds(prev => new Set(prev).add(t.id));
 
     // Optimistic update
@@ -1125,6 +1247,7 @@ export default function TasksView({
     if (typeof setTasks === 'function') {
       setTasks(prev => prev.map(item => (item.id === t.id ? { ...item, status: nextStatus } : item)));
     }
+    setFocusQueueTasks(prev => prev.map(item => (item.id === t.id ? { ...item, status: nextStatus } : item)));
     if (selectedTask?.id === t.id) {
       setSelectedTask(prev => (prev ? { ...prev, status: nextStatus } : prev));
     }
@@ -1136,7 +1259,8 @@ export default function TasksView({
         body: JSON.stringify({ id: t.id, status: nextStatus })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to update task stage');
+      if (!res.ok) throw new Error(data.message || data.error || 'Failed to update task stage');
+      const savedTask = data.formattedTask || { ...t, status: nextStatus };
       if (data.formattedTask && typeof setTasks === 'function') {
         setTasks(prev => {
           const updated = prev.map(item => (item.id === t.id ? data.formattedTask : item));
@@ -1145,12 +1269,45 @@ export default function TasksView({
           }
           return updated;
         });
+        setFocusQueueTasks(prev => prev.map(item => (item.id === t.id ? data.formattedTask : item)));
         if (selectedTask?.id === t.id) setSelectedTask(data.formattedTask);
       }
-    } catch {
+
+      const dealName = savedTask.associatedDeals?.[0]?.dealname || savedTask.associatedContacts?.[0]?.name || '';
+      if (nextStatus === 'COMPLETED') {
+        showActionFeedback({
+          kind: 'success',
+          title: data.nextRecurringTask
+            ? `Completed & next follow-up scheduled`
+            : `Completed: ${savedTask.subject}`,
+          subtitle: dealName
+            ? `${dealName} • Synced with HubSpot CRM`
+            : 'Synced with HubSpot CRM',
+          task: savedTask,
+          undoStatus: prevStatus
+        });
+      } else {
+        showActionFeedback({
+          kind: 'info',
+          title: `Reopened: ${savedTask.subject}`,
+          subtitle: 'Stage set back to Not Started in HubSpot CRM',
+          task: savedTask,
+          undoStatus: prevStatus
+        });
+      }
+    } catch (err) {
       if (typeof setTasks === 'function') {
         setTasks(prev => prev.map(item => (item.id === t.id ? { ...item, status: prevStatus } : item)));
       }
+      setFocusQueueTasks(prev => prev.map(item => (item.id === t.id ? { ...item, status: prevStatus } : item)));
+      if (selectedTask?.id === t.id) {
+        setSelectedTask(prev => (prev ? { ...prev, status: prevStatus } : prev));
+      }
+      showActionFeedback({
+        kind: 'error',
+        title: `Could not update "${t.subject}"`,
+        subtitle: err.message || 'HubSpot task update failed. Check Sync Error History for details.'
+      });
     } finally {
       setTogglingTaskIds(prev => {
         const next = new Set(prev);
@@ -1279,6 +1436,7 @@ export default function TasksView({
 
   const handleBulkUpdate = async (patchObj) => {
     if (!canEdit || selectedIds.length === 0) return;
+    const count = selectedIds.length;
     setIsBulkActing(true);
     setBulkPanel('');
     try {
@@ -1287,10 +1445,23 @@ export default function TasksView({
         headers: getAuthHeaders(),
         body: JSON.stringify({ bulkIds: selectedIds, ...patchObj })
       });
-      if (res.ok) {
-        setSelectedIds([]);
-        if (onRefreshTasks) onRefreshTasks();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Bulk update failed.');
       }
+      setSelectedIds([]);
+      if (onRefreshTasks) onRefreshTasks();
+      showActionFeedback({
+        kind: 'success',
+        title: `Updated ${count} task${count === 1 ? '' : 's'}`,
+        subtitle: 'Changes synced with HubSpot CRM'
+      });
+    } catch (err) {
+      showActionFeedback({
+        kind: 'error',
+        title: 'Bulk task update failed',
+        subtitle: err.message || 'Could not update selected tasks in HubSpot.'
+      });
     } finally {
       setIsBulkActing(false);
     }
@@ -1298,6 +1469,7 @@ export default function TasksView({
 
   const handleBulkDelete = async () => {
     if (!canDelete || selectedIds.length === 0) return;
+    const count = selectedIds.length;
     setIsBulkActing(true);
     setBulkPanel('');
     try {
@@ -1306,14 +1478,27 @@ export default function TasksView({
         headers: getAuthHeaders(),
         body: JSON.stringify({ bulkIds: selectedIds })
       });
-      if (res.ok) {
-        if (typeof setTasks === 'function') {
-          const idSet = new Set(selectedIds.map(String));
-          setTasks(prev => prev.filter(t => !idSet.has(String(t.id))));
-        }
-        setSelectedIds([]);
-        if (onRefreshTasks) onRefreshTasks();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Bulk delete failed.');
       }
+      if (typeof setTasks === 'function') {
+        const idSet = new Set(selectedIds.map(String));
+        setTasks(prev => prev.filter(t => !idSet.has(String(t.id))));
+      }
+      setSelectedIds([]);
+      if (onRefreshTasks) onRefreshTasks();
+      showActionFeedback({
+        kind: 'info',
+        title: `Deleted ${count} task${count === 1 ? '' : 's'}`,
+        subtitle: 'Archived in HubSpot CRM'
+      });
+    } catch (err) {
+      showActionFeedback({
+        kind: 'error',
+        title: 'Bulk task delete failed',
+        subtitle: err.message || 'Could not delete selected tasks in HubSpot.'
+      });
     } finally {
       setIsBulkActing(false);
     }
@@ -2090,34 +2275,34 @@ export default function TasksView({
                               <>
                                 <div className="w-px h-3.5 bg-slate-200/80 my-auto" />
                                 {!isDone && (
-                                  <div className="relative">
-                                    <button
-                                      type="button"
-                                      onClick={() => setSnoozeRowMenuId(prev => (prev === t.id ? '' : t.id))}
-                                      className="p-1.5 rounded-xl text-slate-500 hover:text-amber-600 hover:bg-white transition-all cursor-pointer"
-                                      title="Quick Snooze / Reschedule"
-                                    >
-                                      <Clock className="w-3.5 h-3.5" />
-                                    </button>
-                                    {snoozeRowMenuId === t.id && (
-                                      <div className="absolute right-0 bottom-full mb-1 w-32 bg-white border border-slate-200 rounded-xl shadow-xl p-1 z-30 text-left">
-                                        {[
-                                          { key: 'TODAY', label: 'Today 8 AM' },
-                                          { key: 'TOMORROW', label: 'Tomorrow 8 AM' },
-                                          { key: 'IN_2_BD', label: 'In 2 bus. days' }
-                                        ].map(s => (
-                                          <button
-                                            key={s.key}
-                                            type="button"
-                                            onClick={() => handleQuickSnooze(t, s.key)}
-                                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-50 text-[11px] font-bold text-slate-700 hover:text-amber-800 cursor-pointer"
-                                          >
-                                            {s.label}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (snoozeMenu?.task?.id === t.id) {
+                                        setSnoozeMenu(null);
+                                        return;
+                                      }
+                                      const rect = e.currentTarget.getBoundingClientRect();
+                                      const menuW = 168;
+                                      const left = Math.min(rect.right - menuW, window.innerWidth - menuW - 12);
+                                      const openUp = (window.innerHeight - rect.bottom) < 180 && rect.top > 180;
+                                      setSnoozeMenu({
+                                        task: t,
+                                        left: Math.max(12, left),
+                                        top: openUp ? undefined : rect.bottom + 6,
+                                        bottom: openUp ? window.innerHeight - rect.top + 6 : undefined
+                                      });
+                                    }}
+                                    className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                                      snoozeMenu?.task?.id === t.id
+                                        ? 'text-amber-700 bg-amber-100'
+                                        : 'text-slate-500 hover:text-amber-600 hover:bg-white'
+                                    }`}
+                                    title="Quick Snooze / Reschedule"
+                                  >
+                                    <Clock className="w-3.5 h-3.5" />
+                                  </button>
                                 )}
                                 <button
                                   type="button"
@@ -3492,6 +3677,97 @@ export default function TasksView({
         onSaveNotes={handleSaveFocusNotes}
         canEdit={canEdit}
       />
+
+      {/* Portaled Row Quick Snooze Popover (Avoids stretching/clipping sticky Actions column) */}
+      {snoozeMenu && createPortal(
+        <div
+          ref={snoozeMenuRef}
+          style={{
+            position: 'fixed',
+            left: snoozeMenu.left,
+            top: snoozeMenu.top,
+            bottom: snoozeMenu.bottom
+          }}
+          className="z-[10050] w-44 bg-white border border-slate-200 rounded-xl shadow-2xl p-1.5 flex flex-col gap-0.5"
+        >
+          <div className="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+            Reschedule to
+          </div>
+          {[
+            { key: 'IN_1_HOUR', label: 'In 1 hour' },
+            { key: 'IN_3_HOURS', label: 'In 3 hours' },
+            { key: 'TOMORROW', label: 'Tomorrow 8:00 AM' },
+            { key: 'IN_2_BD', label: 'In 2 business days' }
+          ].map(s => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => handleQuickSnooze(snoozeMenu.task, s.key)}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-50 text-xs font-bold text-slate-700 hover:text-amber-800 cursor-pointer transition-colors"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
+      {/* Sales Action & Error Toast Bar (Completion Undo + 1-Click Follow-up + Error Alerts) */}
+      {actionFeedback && createPortal(
+        <div
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[10060] max-w-[92vw] sm:max-w-lg rounded-2xl border shadow-2xl px-4 py-3 flex items-center gap-3 animate-fade-in ${
+            actionFeedback.kind === 'error'
+              ? 'bg-rose-950 text-white border-rose-700'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {actionFeedback.kind === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+          ) : actionFeedback.kind === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-extrabold truncate">{actionFeedback.title}</div>
+            {actionFeedback.subtitle && (
+              <div className={`text-[11px] truncate ${actionFeedback.kind === 'error' ? 'text-rose-200' : 'text-slate-300'}`}>
+                {actionFeedback.subtitle}
+              </div>
+            )}
+          </div>
+          {actionFeedback.task && actionFeedback.task.status === 'COMPLETED' && canCreate && (
+            <button
+              type="button"
+              onClick={() => openFollowUpFromTask(actionFeedback.task)}
+              className="px-2.5 py-1 rounded-xl bg-[#00A389] hover:bg-[#008f77] text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+            >
+              + Follow-up
+            </button>
+          )}
+          {actionFeedback.task && actionFeedback.undoStatus && canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                const { task: targetTask, undoStatus } = actionFeedback;
+                setActionFeedback(null);
+                handleToggleComplete(targetTask, undoStatus);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+            >
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            title="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

@@ -29,14 +29,17 @@ import {
   ChevronDown,
   Loader2,
   MessageSquare,
-  ExternalLink,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ListTodo
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatTime } from '../../utils/dateFilterUtils';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
 import SearchableDropdown from '../common/SearchableDropdown';
+
+const RECENT_CONTACT_CACHE_TTL_MS = 5 * 60 * 1000;
+const getRecentContactExpiry = () => Date.now() + RECENT_CONTACT_CACHE_TTL_MS;
 
 const CONTACT_TABLE_COLUMNS = [
   { id: 'contact', label: 'Contact Name', defaultVisible: true, pinned: true, description: 'Full name and job title' },
@@ -59,6 +62,7 @@ const CONTACT_TABLE_COLUMNS = [
   { id: 'createdate', label: 'Created Date', defaultVisible: false, description: 'Contact creation date & time' }
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const RECORD_SOURCE_OPTIONS = [
   { value: 'INTEGRATION', label: 'Integration' },
   { value: 'CRM_UI', label: 'CRM UI' },
@@ -75,6 +79,7 @@ export const RECORD_SOURCE_OPTIONS = [
   { value: 'API', label: 'API' }
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getRecordSourceBadge(rawSource = '', label = '', detail = '') {
   const code = String(rawSource || '').toUpperCase().trim();
   const displayLabel = label && label !== '—' ? label : (RECORD_SOURCE_OPTIONS.find(o => o.value === code)?.label || (code ? code.replace(/_/g, ' ') : '—'));
@@ -111,6 +116,7 @@ export function getRecordSourceBadge(rawSource = '', label = '', detail = '') {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const LIFECYCLE_STAGES = [
   { value: 'subscriber', label: 'Subscriber' },
   { value: 'lead', label: 'Lead' },
@@ -122,6 +128,7 @@ export const LIFECYCLE_STAGES = [
   { value: 'other', label: 'Other' }
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const LEAD_STATUS_OPTIONS = [
   { value: '', label: '-- Select Lead Status --' },
   { value: 'NEW', label: 'New' },
@@ -134,6 +141,7 @@ export const LEAD_STATUS_OPTIONS = [
   { value: 'BAD_TIMING', label: 'Bad Timing' }
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const DEAL_STAGES = [
   { value: 'appointmentscheduled', label: 'Appointment Scheduled' },
   { value: 'qualifiedtobuy', label: 'Qualified to Buy' },
@@ -144,6 +152,7 @@ export const DEAL_STAGES = [
   { value: 'closedlost', label: 'Closed Lost' }
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatDealStageLabel(stageId, pipelines = []) {
   if (!stageId) return 'In Discussion';
   const sId = String(stageId).trim();
@@ -193,6 +202,7 @@ export function formatDealStageLabel(stageId, pipelines = []) {
     .replace(/\b\w/g, (l) => l.toUpperCase());
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getLifecycleBadge(stage) {
   const s = (stage || 'lead').toLowerCase().trim();
   const config = {
@@ -214,6 +224,7 @@ export function getLifecycleBadge(stage) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getLeadStatusBadge(status) {
   if (!status) return null;
   const s = status.toUpperCase().trim();
@@ -236,6 +247,7 @@ export function getLeadStatusBadge(status) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getNormalizedSource(source, created_by = '') {
   const src = (source || '').toLowerCase().trim();
   const author = (created_by || '').toLowerCase().trim();
@@ -264,6 +276,7 @@ export function getNormalizedSource(source, created_by = '') {
   return 'HubSpot Direct';
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getSourceBadge(source, created_by = '') {
   const norm = getNormalizedSource(source, created_by);
 
@@ -302,6 +315,7 @@ export function getSourceBadge(source, created_by = '') {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function getCreatorBadge(created_by) {
   const author = (created_by || '').trim();
   const lower = author.toLowerCase();
@@ -343,7 +357,6 @@ export function getCreatorBadge(created_by) {
 
 export default function ContactsView({
   contacts = [],
-  allContacts = [],
   totalContactsCount,
   dateRange = 'all',
   customStart = '',
@@ -366,9 +379,10 @@ export default function ContactsView({
   onContactDeleted,
   onCompanyCreated,
   onDealCreated,
-  adminKey
+  onScheduleFollowUp
 }) {
   const { getAuthHeaders, can } = useAuth();
+  const canCreateTask = can('create', 'tasks');
   const canCreate = can('create', 'contacts');
   const canEdit = can('edit', 'contacts');
   const canDelete = can('delete', 'contacts');
@@ -420,65 +434,6 @@ export default function ContactsView({
       .map(item => optionsList.find(o => String(o.value) === item)?.label || item)
       .join(', ');
   };
-
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchDynamicMetadata() {
-      try {
-        const [ownersRes, propsRes] = await Promise.allSettled([
-          fetch('/api/hubspot-owners', { headers: getAuthHeaders() }),
-          fetch('/api/hubspot-properties', { headers: getAuthHeaders() })
-        ]);
-
-        if (isMounted && ownersRes.status === 'fulfilled' && ownersRes.value.ok) {
-          const data = await ownersRes.value.json();
-          if (data.owners && data.owners.length > 0) {
-            setOwners(data.owners);
-            const preferredOwner =
-              data.owners.find(o => o.email?.toLowerCase() === 'info@starkedge.com' || o.name?.toLowerCase() === 'hub dev') ||
-              data.owners[0];
-            if (preferredOwner) {
-              setNewContactData(prev => {
-                const isCurrentValid =
-                  prev.hubspot_owner_id === '__NONE__' ||
-                  data.owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
-                return isCurrentValid ? prev : { ...prev, hubspot_owner_id: String(preferredOwner.id) };
-              });
-            }
-          }
-        }
-
-        if (isMounted && propsRes.status === 'fulfilled' && propsRes.value.ok) {
-          const propData = await propsRes.value.json();
-          if (Array.isArray(propData.lifecycleStages) && propData.lifecycleStages.length > 0) {
-            setLifecycleStages(propData.lifecycleStages);
-          }
-          if (Array.isArray(propData.leadStatuses) && propData.leadStatuses.length > 0) {
-            setLeadStatusOptions(propData.leadStatuses);
-          }
-          if (Array.isArray(propData.secondContactOwners)) {
-            setSecondContactOwnerOptions(propData.secondContactOwners);
-          }
-          if (Array.isArray(propData.technologies)) {
-            setTechnologyOptions(propData.technologies);
-          }
-          if (Array.isArray(propData.contactLeadSources)) {
-            setContactLeadSourceOptions(propData.contactLeadSources);
-          }
-          if (Array.isArray(propData.servicesInterestedIn)) {
-            setServiceInterestedOptions(propData.servicesInterestedIn);
-          }
-          if (Array.isArray(propData.countries)) {
-            setCountryOptions(propData.countries);
-          }
-        }
-      } catch {
-        // Fallbacks remain active
-      }
-    }
-    fetchDynamicMetadata();
-    return () => { isMounted = false; };
-  }, []);
 
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
   const [selectedLifecycleFilter, setSelectedLifecycleFilter] = useState('ALL');
@@ -572,6 +527,66 @@ export default function ContactsView({
   const [isSubmittingCreate, setIsSubmittingCreate] = useState(false);
   const [createErrorMsg, setCreateErrorMsg] = useState('');
   const [createSuccessMsg, setCreateSuccessMsg] = useState('');
+  const recentPageContactsRef = useRef(new Map());
+
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchDynamicMetadata() {
+      try {
+        const [ownersRes, propsRes] = await Promise.allSettled([
+          fetch('/api/hubspot-owners', { headers: getAuthHeaders() }),
+          fetch('/api/hubspot-properties', { headers: getAuthHeaders() })
+        ]);
+
+        if (isMounted && ownersRes.status === 'fulfilled' && ownersRes.value.ok) {
+          const data = await ownersRes.value.json();
+          if (data.owners && data.owners.length > 0) {
+            setOwners(data.owners);
+            const preferredOwner =
+              data.owners.find(o => o.email?.toLowerCase() === 'info@starkedge.com' || o.name?.toLowerCase() === 'hub dev') ||
+              data.owners[0];
+            if (preferredOwner) {
+              setNewContactData(prev => {
+                const isCurrentValid =
+                  prev.hubspot_owner_id === '__NONE__' ||
+                  data.owners.some(o => String(o.id) === String(prev.hubspot_owner_id));
+                return isCurrentValid ? prev : { ...prev, hubspot_owner_id: String(preferredOwner.id) };
+              });
+            }
+          }
+        }
+
+        if (isMounted && propsRes.status === 'fulfilled' && propsRes.value.ok) {
+          const propData = await propsRes.value.json();
+          if (Array.isArray(propData.lifecycleStages) && propData.lifecycleStages.length > 0) {
+            setLifecycleStages(propData.lifecycleStages);
+          }
+          if (Array.isArray(propData.leadStatuses) && propData.leadStatuses.length > 0) {
+            setLeadStatusOptions(propData.leadStatuses);
+          }
+          if (Array.isArray(propData.secondContactOwners)) {
+            setSecondContactOwnerOptions(propData.secondContactOwners);
+          }
+          if (Array.isArray(propData.technologies)) {
+            setTechnologyOptions(propData.technologies);
+          }
+          if (Array.isArray(propData.contactLeadSources)) {
+            setContactLeadSourceOptions(propData.contactLeadSources);
+          }
+          if (Array.isArray(propData.servicesInterestedIn)) {
+            setServiceInterestedOptions(propData.servicesInterestedIn);
+          }
+          if (Array.isArray(propData.countries)) {
+            setCountryOptions(propData.countries);
+          }
+        }
+      } catch {
+        // Fallbacks remain active
+      }
+    }
+    fetchDynamicMetadata();
+    return () => { isMounted = false; };
+  }, [getAuthHeaders]);
 
   // Advanced Company Search & Quick Create
   const companySelectRef = useRef(null);
@@ -874,7 +889,7 @@ export default function ContactsView({
       if (data.formattedContact) {
         recentPageContactsRef.current.set(String(data.formattedContact.id), {
           item: data.formattedContact,
-          expiresAt: Date.now() + 5 * 60 * 1000
+          expiresAt: getRecentContactExpiry()
         });
         setServerContacts(prev => [
           data.formattedContact,
@@ -1071,7 +1086,8 @@ export default function ContactsView({
 
   // Reset to page 1 when global timeframe filter changes
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [dateRange, customStart, customEnd]);
 
   // Compute server-side date bounds from global dateRange
@@ -1099,7 +1115,6 @@ export default function ContactsView({
   }, [dateRange, customStart, customEnd]);
 
   const prevRefreshTriggerRef = useRef(refreshTrigger);
-  const recentPageContactsRef = useRef(new Map());
 
   // Fetch active page directly from HubSpot via /api/contacts server-side pagination
   useEffect(() => {
@@ -2347,20 +2362,38 @@ export default function ContactsView({
             </div>
 
             {/* Modal Footer */}
-            <div className="pt-2 flex items-center justify-between">
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleStartEdit(selectedContact);
-                    setSelectedContact(null);
-                  }}
-                  className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Edit Contact</span>
-                </button>
-              )}
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleStartEdit(selectedContact);
+                      setSelectedContact(null);
+                    }}
+                    className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Edit Contact</span>
+                  </button>
+                )}
+                {canCreateTask && onScheduleFollowUp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = selectedContact;
+                      const comp = detailAssociatedCompany;
+                      const firstDeal = detailAssociatedDeals?.[0] || null;
+                      setSelectedContact(null);
+                      onScheduleFollowUp({ contact: c, company: comp, deal: firstDeal });
+                    }}
+                    className="px-4 py-2.5 rounded-2xl bg-teal-50 hover:bg-[#00A389] text-[#007a8c] hover:text-white border border-teal-200 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ListTodo className="w-3.5 h-3.5" />
+                    <span>+ Follow-up Task</span>
+                  </button>
+                )}
+              </div>
               <button
                 onClick={() => setSelectedContact(null)}
                 className="px-5 py-2.5 rounded-2xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition-colors ml-auto cursor-pointer"

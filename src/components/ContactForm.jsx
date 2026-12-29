@@ -14,6 +14,7 @@ export default function ContactForm() {
     dealName: '',
     dealStage: 'appointmentscheduled',
     dealAmount: '',
+    website_url: '',
   });
 
   const [errors, setErrors] = useState({});
@@ -339,6 +340,7 @@ export default function ContactForm() {
       dealName: '',
       dealStage: 'appointmentscheduled',
       dealAmount: '',
+      website_url: '',
     });
 
     setErrors({});
@@ -514,6 +516,17 @@ export default function ContactForm() {
                 className="space-y-5"
                 noValidate
               >
+                {/* Bot honeypot field (invisible to human users) */}
+                <input
+                  type="text"
+                  name="website_url"
+                  value={formData.website_url}
+                  onChange={handleChange}
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  className="hidden"
+                />
 
                 <div className="mb-2">
 
