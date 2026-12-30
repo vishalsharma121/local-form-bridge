@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatDateTime, formatTime } from '../../utils/dateFilterUtils';
+import { canUserViewAllTasks } from '../../../lib/taskAccess';
 import {
   ALERT_SNOOZE_PRESETS,
   createAlertSnoozeEntry,
@@ -91,7 +92,7 @@ export default function Header({
   const myUserId = Number(user?.id || user?.userId || 0);
   const myNameLower = (user?.name || '').toLowerCase().trim();
   const myEmailLower = (user?.email || '').toLowerCase().trim();
-  const isAdminRole = user?.role === 'super_admin' || user?.role === 'admin';
+  const canSeeAllTasks = canUserViewAllTasks(user);
 
   const myTasksStorageKey = `lfb_alerts_my_tasks_${myUserId || 'guest'}`;
   const soundStorageKey = `lfb_alert_sound_${myUserId || 'guest'}`;
@@ -108,7 +109,7 @@ export default function Header({
       const saved = localStorage.getItem(myTasksStorageKey);
       if (saved !== null) return saved === 'true';
     } catch { /* ignore */ }
-    return !isAdminRole;
+    return !canSeeAllTasks;
   });
   const [alertsEnabled, setAlertsEnabled] = useState(() => {
     try {
@@ -420,7 +421,7 @@ export default function Header({
 
     for (const t of tasks || []) {
       if (!t || t.status === 'COMPLETED') continue;
-      if (onlyMyTasks && myUserId) {
+      if (canSeeAllTasks && onlyMyTasks && myUserId) {
         const isOwnerEmail = myEmailLower && t.ownerEmail && t.ownerEmail.toLowerCase().trim() === myEmailLower;
         const isHandler = Array.isArray(t.dealHandlerUserIds) && t.dealHandlerUserIds.includes(myUserId);
         const isCreator = Number(t.created_by_user_id || 0) === myUserId;
@@ -485,7 +486,7 @@ export default function Header({
       triggeredAlerts: liveAlerts,
       hiddenActiveCount: hiddenCount
     };
-  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower, myEmailLower, dismissedMap, snoozedMap, hiddenAlertMap, getAlertInstanceKey]);
+  }, [tasks, nowMs, canSeeAllTasks, onlyMyTasks, myUserId, myNameLower, myEmailLower, dismissedMap, snoozedMap, hiddenAlertMap, getAlertInstanceKey]);
 
   useEffect(() => {
     if (!alertsEnabled) return;
@@ -843,21 +844,23 @@ export default function Header({
               </button>
 
               {showReminderMenu && (
-                <div className="absolute right-0 mt-2 w-[380px] max-w-[calc(100vw-24px)] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-[9990]">
+                <div className="absolute right-0 mt-2 w-[400px] sm:w-[420px] max-w-[calc(100vw-24px)] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-[9990]">
                   <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-extrabold text-slate-900">Task Reminders &amp; Overdue</div>
-                        <div className="text-[11px] text-slate-500">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 whitespace-nowrap">
+                          Task Reminders &amp; Overdue
+                        </div>
+                        <div className="text-[11px] text-slate-500 whitespace-nowrap">
                           {reminderTabItems.length} due/upcoming • {overdueList.length} overdue
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={toggleSoundPref}
                           title={soundEnabled ? 'Mute reminder chime' : 'Enable reminder chime'}
-                          className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                          className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
                             soundEnabled ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100' : 'bg-slate-100 border-slate-200 text-slate-400'
                           }`}
                         >
@@ -867,48 +870,51 @@ export default function Header({
                           type="button"
                           onClick={handleTriggerTestAlert}
                           title="Send test alert preview"
-                          className="p-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 text-amber-600 cursor-pointer transition-colors"
+                          className="p-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 text-amber-600 cursor-pointer transition-colors shrink-0"
                         >
                           <BellRing className="w-3.5 h-3.5" />
                         </button>
-                        {alertsEnabled && notifPerm === 'default' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const perm = await Notification.requestPermission();
-                                setNotifPerm(perm);
-                              } catch { /* ignore */ }
-                            }}
-                            title="Allow browser desktop notifications"
-                            className="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer transition-colors"
-                          >
-                            Allow OS
-                          </button>
-                        )}
-                        {alertsEnabled && notifPerm === 'denied' && (
-                          <span
-                            title="Browser notifications blocked in site settings — in-app toast alerts still work"
-                            className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold"
-                          >
-                            OS Blocked
-                          </span>
-                        )}
                         <button
                           type="button"
                           onClick={toggleAlertsPref}
                           title={alertsEnabled ? 'Click to disable all task reminder alerts' : 'Alerts disabled — click to enable task reminder alerts'}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                             alertsEnabled
                               ? 'bg-emerald-100 hover:bg-rose-100 text-emerald-700 hover:text-rose-700 border-emerald-200 hover:border-rose-200'
                               : 'bg-slate-200 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 border-slate-300 hover:border-emerald-200'
                           }`}
                         >
-                          <span className={`w-1.5 h-1.5 rounded-full ${alertsEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${alertsEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                           <span>{alertsEnabled ? 'Alerts On' : 'Alerts Off'}</span>
                         </button>
                       </div>
                     </div>
+
+                    {alertsEnabled && notifPerm === 'default' && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px]">
+                        <span className="text-amber-800 font-semibold truncate">
+                          Browser desktop popups are not enabled
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const perm = await Notification.requestPermission();
+                              setNotifPerm(perm);
+                            } catch { /* ignore */ }
+                          }}
+                          className="text-amber-900 font-extrabold hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Allow Desktop Alerts →
+                        </button>
+                      </div>
+                    )}
+
+                    {alertsEnabled && notifPerm === 'denied' && (
+                      <div className="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-500">
+                        Browser desktop alerts blocked in site settings (in-app alerts remain active).
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center bg-white p-0.5 rounded-xl border border-slate-200 text-[11px] font-bold">
@@ -932,7 +938,7 @@ export default function Header({
                         </button>
                       </div>
 
-                      {myUserId > 0 && (
+                      {canSeeAllTasks && myUserId > 0 && (
                         <button
                           type="button"
                           onClick={toggleMyTasksPref}

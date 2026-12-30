@@ -4,10 +4,11 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can } from '../lib/permissions.js';
-import { getHubSpotOwners, resolveValidHubSpotOwnerId } from '../lib/hubspotOwners.js';
+import { getHubSpotOwners, getAllHubSpotOwners, resolveValidHubSpotOwnerId } from '../lib/hubspotOwners.js';
 import { getTaskRecurrenceMap, saveTaskRecurrence, computeNextDueIso } from '../lib/taskRecurrence.js';
 import { HUBSPOT_HANDLER_PROPERTY, parseHandlerUserId } from '../lib/hubspotDealHandlers.js';
 import { getTaskTemplates, saveTaskTemplates } from '../lib/taskTemplates.js';
+import { canUserViewAllTasks, isTeamMemberTaskAccessible } from '../lib/taskAccess.js';
 
 const TASK_PROPERTIES = [
   'hs_task_subject',
@@ -536,6 +537,45 @@ function normalizeTimestampIso(rawVal) {
   return !isNaN(d.getTime()) ? d.toISOString() : '';
 }
 
+async function verifyTeamMemberTaskAccess(user, taskIds, token) {
+  if (canUserViewAllTasks(user)) {
+    return { allowed: true };
+  }
+  const cleanIds = [...new Set((taskIds || []).map(String).filter(Boolean))];
+  if (cleanIds.length === 0) return { allowed: true };
+
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const [batchRes, sourcesMap, assocData, ownersBundle] = await Promise.all([
+    fetch('https://api.hubapi.com/crm/v3/objects/tasks/batch/read', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        inputs: cleanIds.map(id => ({ id })),
+        properties: ['hubspot_owner_id']
+      })
+    }).then(r => (r.ok ? r.json() : { results: [] })).catch(() => ({ results: [] })),
+    getLeadSourcesMap(),
+    hydrateTaskAssociations(cleanIds, token),
+    getAllHubSpotOwners().catch(() => ({ active: [], archived: [] }))
+  ]);
+
+  const allOwners = [...(ownersBundle.active || []), ...(ownersBundle.archived || [])];
+  const byId = new Map((batchRes.results || []).map(r => [String(r.id), r]));
+
+  for (const tid of cleanIds) {
+    const raw = byId.get(tid) || { id: tid, properties: {} };
+    const formatted = formatTaskRecord(raw, sourcesMap, {}, assocData, {}, allOwners);
+    if (!isTeamMemberTaskAccessible(user, formatted)) {
+      return {
+        allowed: false,
+        status: 403,
+        error: 'Access restricted: you can only modify tasks assigned to you, linked to your deals, or created by you.'
+      };
+    }
+  }
+  return { allowed: true };
+}
+
 export default async function handler(req, res) {
   if (req.method === 'GET') {
     try {
@@ -580,12 +620,13 @@ export default async function handler(req, res) {
         }
       }
 
-      const [sourcesMap, recurrenceMap, templates, ownersList] = await Promise.all([
+      const [sourcesMap, recurrenceMap, templates, ownersBundle] = await Promise.all([
         getLeadSourcesMap(),
         getTaskRecurrenceMap(),
         getTaskTemplates(),
-        getHubSpotOwners().catch(() => [])
+        getAllHubSpotOwners().catch(() => ({ active: [], archived: [] }))
       ]);
+      const ownersList = [...(ownersBundle.active || []), ...(ownersBundle.archived || [])];
       const baseResults = rawData.results || [];
       const missingRecent = await fetchMissingRecentHubSpotObjects(
         token, 'tasks', 'task', TASK_PROPERTIES, baseResults, sourcesMap
@@ -614,9 +655,18 @@ export default async function handler(req, res) {
         .map(([value, label]) => ({ value, label }))
         .sort((a, b) => a.label.localeCompare(b.label));
 
+      const canViewAll = canUserViewAllTasks(auth.user);
+      const visibleTasks = canViewAll
+        ? tasks
+        : tasks.filter(t => isTeamMemberTaskAccessible(auth.user, t));
+
+      const responseTotal = canViewAll
+        ? (rawData.total !== undefined ? rawData.total : tasks.length)
+        : visibleTasks.length;
+
       return res.status(200).json({
-        tasks,
-        total: rawData.total !== undefined ? rawData.total : tasks.length,
+        tasks: visibleTasks,
+        total: responseTotal,
         queues,
         templates
       });
@@ -671,6 +721,11 @@ export default async function handler(req, res) {
       const token = getHubSpotToken();
       if (!token) {
         return res.status(500).json({ error: MISSING_TOKEN_ERROR });
+      }
+
+      const accessCheck = await verifyTeamMemberTaskAccess(auth.user, [taskId], token);
+      if (!accessCheck.allowed) {
+        return res.status(accessCheck.status).json({ error: accessCheck.error });
       }
 
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -842,6 +897,10 @@ export default async function handler(req, res) {
         if (!token) {
           return res.status(500).json({ error: MISSING_TOKEN_ERROR });
         }
+        const accessCheck = await verifyTeamMemberTaskAccess(auth.user, cleanBulkIds, token);
+        if (!accessCheck.allowed) {
+          return res.status(accessCheck.status).json({ error: accessCheck.error });
+        }
         const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
         const batchProps = {};
         const changeLabels = [];
@@ -912,6 +971,11 @@ export default async function handler(req, res) {
       const token = getHubSpotToken();
       if (!token) {
         return res.status(500).json({ error: MISSING_TOKEN_ERROR });
+      }
+
+      const accessCheck = await verifyTeamMemberTaskAccess(auth.user, [taskId], token);
+      if (!accessCheck.allowed) {
+        return res.status(accessCheck.status).json({ error: accessCheck.error });
       }
 
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -1141,6 +1205,10 @@ export default async function handler(req, res) {
         if (!token) {
           return res.status(500).json({ error: MISSING_TOKEN_ERROR });
         }
+        const accessCheck = await verifyTeamMemberTaskAccess(auth.user, bulkIds, token);
+        if (!accessCheck.allowed) {
+          return res.status(accessCheck.status).json({ error: accessCheck.error });
+        }
         const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
         const chunks = chunkArray(bulkIds, 100);
         for (const chunk of chunks) {
@@ -1178,6 +1246,11 @@ export default async function handler(req, res) {
       const token = getHubSpotToken();
       if (!token) {
         return res.status(500).json({ error: MISSING_TOKEN_ERROR });
+      }
+
+      const accessCheck = await verifyTeamMemberTaskAccess(auth.user, [taskId], token);
+      if (!accessCheck.allowed) {
+        return res.status(accessCheck.status).json({ error: accessCheck.error });
       }
 
       const headers = { Authorization: `Bearer ${token}` };

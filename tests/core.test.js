@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { can } from '../lib/permissions.js';
+import { can, getUserEffectivePermissions } from '../lib/permissions.js';
 import { computeNextDueIso } from '../lib/taskRecurrence.js';
 import {
   renderPlaybookSubject,
@@ -22,6 +22,7 @@ import {
   getBaseAlertKey,
   isAlertHidden
 } from '../src/utils/alertSnoozeUtils.js';
+import { canUserViewAllTasks, isTaskAdminRole, isTeamMemberTaskAccessible } from '../lib/taskAccess.js';
 
 describe('Permissions RBAC Matrix', () => {
   it('grants super_admin unrestricted access', () => {
@@ -178,5 +179,43 @@ describe('Non-Destructive Alert Snooze Lifecycle', () => {
     const hiddenMap = { [getBaseAlertKey(task)]: startMs };
     expect(isAlertHidden(task, hiddenMap)).toBe(true);
     expect(isAlertHidden({ id: '501', dueDate: '2026-12-30T15:00:00Z' }, hiddenMap)).toBe(false);
+  });
+});
+
+describe('Role-Based Task Visibility Scoping', () => {
+  it('allows admins full access and restricts team members to owned, handled, or created tasks', () => {
+    const admin = { id: 1, role: 'admin', email: 'admin@starkedge.com' };
+    const rep = { id: 30, name: 'Astha', role: 'user', email: 'astha@starkedge.com' };
+
+    const otherTask = {
+      id: '9001',
+      ownerEmail: 'rohit@starkedge.com',
+      dealHandlerUserIds: [12],
+      created_by_user_id: 5
+    };
+    const ownedTask = { id: '9002', ownerEmail: 'astha@starkedge.com' };
+    const dealHandledTask = { id: '9003', ownerEmail: 'other@starkedge.com', dealHandlerUserIds: [30] };
+    const selfCreatedTask = { id: '9004', ownerEmail: '', created_by_user_id: 30 };
+
+    expect(isTaskAdminRole(admin)).toBe(true);
+    expect(isTaskAdminRole(rep)).toBe(false);
+    expect(canUserViewAllTasks(rep)).toBe(false);
+    expect(isTeamMemberTaskAccessible(admin, otherTask)).toBe(true);
+
+    expect(isTeamMemberTaskAccessible(rep, otherTask)).toBe(false);
+    expect(isTeamMemberTaskAccessible(rep, ownedTask)).toBe(true);
+    expect(isTeamMemberTaskAccessible(rep, dealHandledTask)).toBe(true);
+    expect(isTeamMemberTaskAccessible(rep, selfCreatedTask)).toBe(true);
+
+    const repWithViewAll = {
+      ...rep,
+      permissions: { tasks: { view: true, create: true, edit: true, delete: true, viewAll: true } }
+    };
+    expect(can(repWithViewAll, 'viewAll', 'tasks')).toBe(true);
+    expect(can(rep, 'viewAll', 'tasks')).toBe(false);
+    expect(canUserViewAllTasks(repWithViewAll)).toBe(true);
+    expect(isTeamMemberTaskAccessible(repWithViewAll, otherTask)).toBe(true);
+    expect(getUserEffectivePermissions(repWithViewAll).tasks.viewAll).toBe(true);
+    expect(getUserEffectivePermissions(rep).tasks.viewAll).toBe(false);
   });
 });

@@ -304,6 +304,7 @@ export default function TasksView({
 
   // Dynamic Metadata
   const [owners, setOwners] = useState([]);
+  const [archivedOwners, setArchivedOwners] = useState([]);
   const [teamDirectory, setTeamDirectory] = useState([]);
   const [taskStatuses, setTaskStatuses] = useState(DEFAULT_TASK_STATUSES);
   const [taskTypes, setTaskTypes] = useState(DEFAULT_TASK_TYPES);
@@ -322,6 +323,7 @@ export default function TasksView({
         if (isMounted && ownersRes.status === 'fulfilled' && ownersRes.value.ok) {
           const d = await ownersRes.value.json();
           if (Array.isArray(d.owners)) setOwners(d.owners);
+          if (Array.isArray(d.archivedOwners)) setArchivedOwners(d.archivedOwners);
         }
         if (isMounted && propsRes.status === 'fulfilled' && propsRes.value.ok) {
           const p = await propsRes.value.json();
@@ -701,9 +703,13 @@ export default function TasksView({
 
   const getOwnerLabel = useCallback((ownerId) => {
     if (!ownerId || ownerId === '__NONE__') return 'Unassigned';
-    const match = ownerDropdownOptions.find(o => String(o.value) === String(ownerId));
+    const key = String(ownerId).trim();
+    const match = ownerDropdownOptions.find(o => String(o.value) === key);
+    if (match && !String(match.label || '').startsWith('Owner #')) return match.label;
+    const archMatch = archivedOwners.find(o => String(o.id) === key || (o.userId && String(o.userId) === key));
+    if (archMatch) return archMatch.name || archMatch.email || `Owner #${ownerId}`;
     return match ? match.label : `Owner #${ownerId}`;
-  }, [ownerDropdownOptions]);
+  }, [ownerDropdownOptions, archivedOwners]);
 
   const getStatusMeta = (statusCode) => {
     const code = String(statusCode || 'NOT_STARTED').toUpperCase();

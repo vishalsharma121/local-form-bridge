@@ -58,6 +58,7 @@ export default function TeamMembersView() {
     canAccessCompanies: true,
     canAccessDeals: true,
     canAccessTasks: true,
+    canViewAllTasks: false,
     canAccessActivity: true,
     accessLevel: 'full'
   });
@@ -219,7 +220,8 @@ export default function TeamMembersView() {
           view: Boolean(addFormData.canAccessTasks),
           create: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full'),
           edit: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full'),
-          delete: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full')
+          delete: Boolean(addFormData.canAccessTasks && addFormData.accessLevel === 'full'),
+          viewAll: Boolean(addFormData.canAccessTasks && addFormData.canViewAllTasks)
         },
         activity: {
           view: Boolean(addFormData.canAccessActivity)
@@ -261,6 +263,7 @@ export default function TeamMembersView() {
         canAccessCompanies: true,
         canAccessDeals: true,
         canAccessTasks: true,
+        canViewAllTasks: false,
         canAccessActivity: true,
         accessLevel: 'full'
       });
@@ -452,7 +455,8 @@ export default function TeamMembersView() {
         view: effective.tasks?.view ?? true,
         create: effective.tasks?.create ?? (u.role === 'user'),
         edit: effective.tasks?.edit ?? (u.role === 'user'),
-        delete: effective.tasks?.delete ?? (u.role === 'user')
+        delete: effective.tasks?.delete ?? (u.role === 'user'),
+        viewAll: effective.tasks?.viewAll ?? false
       },
       activity: {
         view: effective.activity?.view ?? true
@@ -487,7 +491,8 @@ export default function TeamMembersView() {
           ...(current.create !== undefined ? { create: nextView ? isUserRole : false } : {}),
           ...(current.edit !== undefined ? { edit: nextView ? isUserRole : false } : {}),
           ...(current.delete !== undefined ? { delete: nextView ? isUserRole : false } : {}),
-          ...(current.editHandlers !== undefined ? { editHandlers: nextView ? Boolean(current.editHandlers) : false } : {})
+          ...(current.editHandlers !== undefined ? { editHandlers: nextView ? Boolean(current.editHandlers) : false } : {}),
+          ...(current.viewAll !== undefined ? { viewAll: nextView ? Boolean(current.viewAll) : false } : {})
         }
       };
     });
@@ -517,7 +522,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: true, create: true, edit: true, delete: true },
           deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
-          tasks: { view: true, create: true, edit: true, delete: true },
+          tasks: { view: true, create: true, edit: true, delete: true, viewAll: Boolean(prev.tasks?.viewAll) },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -528,7 +533,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: false, edit: false, delete: false },
           companies: { view: true, create: false, edit: false, delete: false },
           deals: { view: true, create: false, edit: false, delete: false, editHandlers: false },
-          tasks: { view: true, create: false, edit: false, delete: false },
+          tasks: { view: true, create: false, edit: false, delete: false, viewAll: false },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -539,7 +544,7 @@ export default function TeamMembersView() {
           contacts: { view: true, create: true, edit: true, delete: true },
           companies: { view: false, create: false, edit: false, delete: false },
           deals: { view: true, create: true, edit: true, delete: true, editHandlers: Boolean(prev.deals?.editHandlers) },
-          tasks: { view: true, create: true, edit: true, delete: true },
+          tasks: { view: true, create: true, edit: true, delete: true, viewAll: Boolean(prev.tasks?.viewAll) },
           activity: { view: true },
           logs: { view: false },
           retry: { view: false }
@@ -606,7 +611,11 @@ export default function TeamMembersView() {
       modules.push({ label: 'Deals', icon: Briefcase, color: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' });
     }
     if (eff?.tasks?.view) {
-      modules.push({ label: 'Tasks', icon: CheckSquare, color: 'bg-teal-50 text-teal-700 border-teal-200/80' });
+      modules.push({
+        label: eff?.tasks?.viewAll ? 'Tasks (All)' : 'Tasks',
+        icon: CheckSquare,
+        color: 'bg-teal-50 text-teal-700 border-teal-200/80'
+      });
     }
     if (eff?.activity?.view) {
       modules.push({ label: 'Activity', icon: Activity, color: 'bg-purple-50 text-purple-700 border-purple-200/80' });
@@ -1187,6 +1196,7 @@ export default function TeamMembersView() {
                           canAccessCompanies: true,
                           canAccessDeals: true,
                           canAccessTasks: true,
+                          canViewAllTasks: false,
                           canAccessActivity: true
                         }))}
                         className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
@@ -1205,6 +1215,7 @@ export default function TeamMembersView() {
                           canAccessCompanies: false,
                           canAccessDeals: false,
                           canAccessTasks: false,
+                          canViewAllTasks: false,
                           canAccessActivity: false
                         }))}
                         className="px-2.5 py-1 rounded-lg cursor-pointer transition-all text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent"
@@ -1274,6 +1285,25 @@ export default function TeamMembersView() {
                       />
                       <span>Activity Feed</span>
                     </label>
+
+                    {addFormData.canAccessTasks && (
+                      <label className={`flex items-start gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer sm:col-span-2 ${
+                        addFormData.canViewAllTasks ? 'bg-teal-50/70 border-teal-200 text-slate-800 shadow-2xs' : 'bg-white border-slate-200 text-slate-600'
+                      }`}>
+                        <input
+                          type="checkbox"
+                          checked={addFormData.canViewAllTasks}
+                          onChange={(e) => setAddFormData({ ...addFormData, canViewAllTasks: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                        />
+                        <div>
+                          <span className="block text-xs font-extrabold text-slate-800">View All Team Tasks</span>
+                          <span className="block text-[10.5px] font-medium text-slate-500">
+                            Show all organization &amp; workflow tasks (default shows only own, handled-deal, and created tasks)
+                          </span>
+                        </div>
+                      </label>
+                    )}
                   </div>
 
                   {/* Informative notice when no modules are selected */}
@@ -2193,10 +2223,10 @@ export default function TeamMembersView() {
                                 <div className="mt-2 text-[11px] font-semibold text-slate-600">
                                   {userPermsDraft.tasks?.view ? (
                                     <span>
-                                      View ({userPermsDraft.tasks.view ? 'All tasks' : 'None'}),
-                                      Create ({userPermsDraft.tasks.create ? 'Allowed' : 'Disallowed'}),
-                                      Edit ({userPermsDraft.tasks.edit ? 'All tasks' : 'None'}),
-                                      Delete ({userPermsDraft.tasks.delete ? 'All tasks' : 'None'})
+                                      Scope ({userPermsDraft.tasks.viewAll ? 'All org tasks' : 'Own & Deal tasks'}),{' '}
+                                      Create ({userPermsDraft.tasks.create ? 'Allowed' : 'Disallowed'}),{' '}
+                                      Edit ({userPermsDraft.tasks.edit ? 'Allowed' : 'None'}),{' '}
+                                      Delete ({userPermsDraft.tasks.delete ? 'Allowed' : 'None'})
                                     </span>
                                   ) : (
                                     <span className="text-rose-500 font-bold">Access Disabled</span>
@@ -2270,6 +2300,21 @@ export default function TeamMembersView() {
                                 <div>
                                   <strong className="block text-slate-900 font-bold">Delete Tasks</strong>
                                   <span className="text-[11px] text-slate-500">Remove tasks from HubSpot CRM</span>
+                                </div>
+                              </label>
+
+                              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer sm:col-span-2 pt-2 border-t border-slate-200/70">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(userPermsDraft.tasks?.viewAll)}
+                                  onChange={() => handleToggleAction('tasks', 'viewAll')}
+                                  className="w-4 h-4 rounded text-[#EE3124] focus:ring-[#EE3124] border-slate-300 mt-0.5 cursor-pointer"
+                                />
+                                <div>
+                                  <strong className="block text-slate-900 font-bold">View All Team Tasks</strong>
+                                  <span className="text-[11px] text-slate-500">
+                                    Allow team member to view all organization &amp; workflow tasks (instead of only own, handled-deal, or created tasks)
+                                  </span>
                                 </div>
                               </label>
                             </div>
@@ -2363,6 +2408,7 @@ export default function TeamMembersView() {
                         if (mod.edit) actions.push('Edit');
                         if (mod.delete) actions.push('Delete');
                         if (mod.editHandlers) actions.push('Edit Handlers');
+                        if (mod.viewAll) actions.push('All Team Tasks');
                         return `Enabled (${actions.join(', ')})`;
                       };
                       return (
