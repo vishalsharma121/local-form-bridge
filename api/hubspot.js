@@ -1,5 +1,5 @@
 import { getHubSpotToken } from '../lib/hubspot.js';
-import { getHubSpotOwners } from '../lib/hubspotOwners.js';
+import { getAllHubSpotOwners, formatHubSpotOwnerName } from '../lib/hubspotOwners.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 
 let cachedHealth = null;
@@ -232,7 +232,7 @@ async function handleOwners(req, res) {
 
   const now = Date.now();
   if (cachedOwners && now - lastOwnersCheckTime < OWNERS_CACHE_TTL_MS) {
-    return res.status(200).json({ owners: cachedOwners, cached: true });
+    return res.status(200).json(cachedOwners);
   }
 
   try {
@@ -241,13 +241,22 @@ async function handleOwners(req, res) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const rawOwners = await getHubSpotOwners();
+    const { active: rawOwners, archived: rawArchived } = await getAllHubSpotOwners();
     let owners = (rawOwners || []).map(o => ({
       id: String(o.id),
-      name: `${o.firstName || ''} ${o.lastName || ''}`.trim() || o.email || `Owner #${o.id}`,
+      userId: o.userId ? String(o.userId) : undefined,
+      name: formatHubSpotOwnerName(o) || `Owner #${o.id}`,
       email: o.email || o.primaryEmail || '',
       archived: Boolean(o.archived)
     })).filter(o => !o.archived);
+
+    const archivedOwners = (rawArchived || []).map(o => ({
+      id: String(o.id),
+      userId: o.userId ? String(o.userId) : undefined,
+      name: formatHubSpotOwnerName(o) || `Owner #${o.id}`,
+      email: o.email || o.primaryEmail || '',
+      archived: true
+    }));
 
     if (owners.length === 0) {
       owners = [
@@ -256,17 +265,18 @@ async function handleOwners(req, res) {
       ];
     }
 
-    cachedOwners = owners;
+    cachedOwners = { owners, archivedOwners };
     lastOwnersCheckTime = now;
 
-    return res.status(200).json({ owners });
+    return res.status(200).json(cachedOwners);
   } catch (err) {
     console.error('❌ [API] /api/hubspot?type=owners error:', err);
-    return res.status(500).json({ 
+    return res.status(500).json({
       owners: [
         { id: '665213', name: 'Hub Dev', email: 'info@starkedge.com' },
         { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
-      ]
+      ],
+      archivedOwners: []
     });
   }
 }

@@ -4,7 +4,7 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest, listUsers } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwners, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwners, resolveValidHubSpotOwnerId, createHubSpotNote, createBridgeRecordNote } from '../lib/hubspotOwners.js';
 import {
     HUBSPOT_HANDLER_PROPERTY,
     getHandlerOptionValue,
@@ -410,6 +410,21 @@ export default async function handler(req, res) {
             const auth = await authenticateRequest(req);
             if (!auth.authenticated) {
                 return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            // Action: Quick Add Note to Deal timeline in HubSpot CRM
+            if (req.body?.action === 'add-note') {
+                if (!can(auth.user, 'edit', 'deals')) {
+                    return res.status(403).json({ error: 'Permission denied. Editing deals is required to add notes.' });
+                }
+                const result = await createBridgeRecordNote({
+                    authUser: auth.user,
+                    objectType: 'deals',
+                    objectId: req.body?.dealId || req.body?.recordId,
+                    noteText: req.body?.noteText,
+                    recordName: req.body?.recordName
+                });
+                return res.status(result.ok ? 201 : (result.status || 500)).json(result);
             }
 
             // Action: Assign Deal(s) to a team member (Two-Way Sync with HubSpot `deal_handled_by`)

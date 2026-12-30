@@ -4,7 +4,8 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { getHubSpotOwnerIdByEmail, resolveValidHubSpotOwnerId, createHubSpotNote, createBridgeRecordNote } from '../lib/hubspotOwners.js';
+import { getContactActivities } from '../lib/contactActivities.js';
 import { sendNewLeadSlackPing } from '../lib/slackAlerts.js';
 
 function sanitizeAndValidatePhone(rawPhone) {
@@ -507,6 +508,16 @@ export default async function handler(req, res) {
             }
 
             const q = req.query || {};
+
+            // Action: Fetch live timeline activities & associations for a specific contact
+            if (q.action === 'activities' && q.contactId) {
+                if (!can(auth.user, 'view', 'contacts') && !can(auth.user, 'view', 'deals')) {
+                    return res.status(403).json({ error: 'Access restricted to contact activities.' });
+                }
+                const activitiesData = await getContactActivities(q.contactId);
+                return res.status(200).json({ success: true, ...activitiesData });
+            }
+
             const isAssociationLookup = String(q.scope || '').trim().toLowerCase() === 'association';
             const canViewContacts = can(auth.user, 'view', 'contacts');
             const canAssociateContacts =
@@ -663,6 +674,22 @@ export default async function handler(req, res) {
             console.log('🐞 [API] /api/contacts (POST) called');
 
             const auth = await authenticateRequest(req);
+            if (req.body?.action === 'add-note') {
+                if (!auth.authenticated) {
+                    return res.status(401).json({ error: 'Unauthorized' });
+                }
+                if (!can(auth.user, 'edit', 'contacts')) {
+                    return res.status(403).json({ error: 'Permission denied. Editing contacts is required to add notes.' });
+                }
+                const result = await createBridgeRecordNote({
+                    authUser: auth.user,
+                    objectType: 'contacts',
+                    objectId: req.body?.contactId || req.body?.recordId,
+                    noteText: req.body?.noteText,
+                    recordName: req.body?.recordName
+                });
+                return res.status(result.ok ? 201 : (result.status || 500)).json(result);
+            }
             if (!auth.authenticated && !req.headers['x-admin-key']) {
                 const bodyObj = req.body || {};
                 if (bodyObj.website_url || bodyObj._gotcha || bodyObj.honeypot) {

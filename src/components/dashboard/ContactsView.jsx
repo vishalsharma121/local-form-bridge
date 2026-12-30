@@ -1,10 +1,8 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Search, 
   Download, 
-  Mail, 
-  Phone, 
   User, 
   ChevronLeft, 
   ChevronRight, 
@@ -28,15 +26,18 @@ import {
   Tag,
   ChevronDown,
   Loader2,
-  MessageSquare,
-  SlidersHorizontal,
-  ListTodo
+  ExternalLink,
+  SlidersHorizontal
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { formatDate, formatTime } from '../../utils/dateFilterUtils';
+import { formatDate, formatTime, formatDateTime } from '../../utils/dateFilterUtils';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import TableSettingsModal, { TableSettingsButton } from './TableSettingsModal';
 import SearchableDropdown from '../common/SearchableDropdown';
+import RecordPageLayout from './record/RecordPageLayout';
+import RecordActivityTimeline from './record/RecordActivityTimeline';
+import RecordAssociationsSidebar from './record/RecordAssociationsSidebar';
+import RecordOverviewPanel from './record/RecordOverviewPanel';
 
 const RECENT_CONTACT_CACHE_TTL_MS = 5 * 60 * 1000;
 const getRecentContactExpiry = () => Date.now() + RECENT_CONTACT_CACHE_TTL_MS;
@@ -364,6 +365,7 @@ export default function ContactsView({
   refreshTrigger = 0,
   companies = [],
   deals = [],
+  tasks = [],
   pipelines = [],
   loading = false,
   error = null,
@@ -379,10 +381,14 @@ export default function ContactsView({
   onContactDeleted,
   onCompanyCreated,
   onDealCreated,
-  onScheduleFollowUp
+  onScheduleFollowUp,
+  onCompleteTask,
+  onOpenCompany,
+  onOpenDeal
 }) {
   const { getAuthHeaders, can } = useAuth();
   const canCreateTask = can('create', 'tasks');
+  const canEditTask = can('edit', 'tasks');
   const canCreate = can('create', 'contacts');
   const canEdit = can('edit', 'contacts');
   const canDelete = can('delete', 'contacts');
@@ -406,6 +412,7 @@ export default function ContactsView({
     { id: '665213', name: 'Hub Dev', email: 'info@starkedge.com' },
     { id: '163543039', name: 'Dev stark', email: 'provider.starkedge@gmail.com' }
   ]);
+  const [archivedOwners, setArchivedOwners] = useState([]);
 
   // Dynamic Lifecycle Stages, Lead Statuses, and Contact Properties fetched directly from HubSpot
   const [lifecycleStages, setLifecycleStages] = useState(LIFECYCLE_STAGES);
@@ -421,19 +428,19 @@ export default function ContactsView({
     [owners]
   );
 
-  const parseMultiSelect = (val) => {
+  const parseMultiSelect = useCallback((val) => {
     if (Array.isArray(val)) return val.map(String).filter(Boolean);
     if (!val) return [];
     return String(val).split(';').map(s => s.trim()).filter(Boolean);
-  };
+  }, []);
 
-  const formatMultiSelectLabels = (val, optionsList = []) => {
+  const formatMultiSelectLabels = useCallback((val, optionsList = []) => {
     const items = parseMultiSelect(val);
     if (items.length === 0) return '—';
     return items
       .map(item => optionsList.find(o => String(o.value) === item)?.label || item)
       .join(', ');
-  };
+  }, [parseMultiSelect]);
 
   const [selectedSourceFilter, setSelectedSourceFilter] = useState('ALL');
   const [selectedLifecycleFilter, setSelectedLifecycleFilter] = useState('ALL');
@@ -540,6 +547,9 @@ export default function ContactsView({
 
         if (isMounted && ownersRes.status === 'fulfilled' && ownersRes.value.ok) {
           const data = await ownersRes.value.json();
+          if (Array.isArray(data.archivedOwners)) {
+            setArchivedOwners(data.archivedOwners);
+          }
           if (data.owners && data.owners.length > 0) {
             setOwners(data.owners);
             const preferredOwner =
@@ -1247,11 +1257,13 @@ export default function ContactsView({
     );
   };
 
-  const getOwnerName = (ownerId) => {
+  const getOwnerName = useCallback((ownerId) => {
     if (!ownerId || ownerId === '__NONE__') return 'No owner';
-    const found = owners.find(o => String(o.id) === String(ownerId));
+    const key = String(ownerId).trim();
+    const allKnown = [...owners, ...archivedOwners];
+    const found = allKnown.find(o => String(o.id) === key || (o.userId && String(o.userId) === key));
     return found ? found.name : `Owner #${ownerId}`;
-  };
+  }, [owners, archivedOwners]);
 
   /**
    * Renders the shared HubSpot Contact properties block for both Create and Edit modals.
@@ -1429,15 +1441,414 @@ export default function ContactsView({
 
   const detailAssociatedDeals = useMemo(() => {
     if (!selectedContact) return [];
-    if (selectedContact.associatedDealIds && selectedContact.associatedDealIds.length > 0) {
-      return deals.filter(d => selectedContact.associatedDealIds.includes(String(d.id)));
+    const assocIds = selectedContact.associatedDealIds || selectedContact.associated_deal_ids || [];
+    if (assocIds.length > 0) {
+      return deals.filter(d => assocIds.includes(String(d.id)));
     }
     return [];
   }, [selectedContact, deals]);
 
+  // Live Contact Activities & Associations state
+  const [contactActivities, setContactActivities] = useState([]);
+  const [contactDetailMeta, setContactDetailMeta] = useState(null);
+  const [loadingContactActivities, setLoadingContactActivities] = useState(false);
+  const [contactActivitiesError, setContactActivitiesError] = useState('');
+
+  const fetchActivitiesForContact = useCallback(async (contactId) => {
+    if (!contactId) return;
+    setLoadingContactActivities(true);
+    setContactActivitiesError('');
+    try {
+      const res = await fetch(`/api/contacts?action=activities&contactId=${contactId}`, {
+        headers: getAuthHeaders()
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load contact activities.');
+      setContactActivities(data.activities || []);
+      setContactDetailMeta({
+        ownerName: data.ownerName || '',
+        lastContacted: data.lastContacted || null,
+        associatedCompanies: data.associatedCompanies || [],
+        associatedDeals: data.associatedDeals || []
+      });
+    } catch (err) {
+      console.error('Failed to load contact activities:', err);
+      setContactActivitiesError(err.message || 'Failed to load contact activities.');
+    } finally {
+      setLoadingContactActivities(false);
+    }
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
+    if (selectedContact && selectedContact.id) {
+      const contactId = selectedContact.id;
+      const timer = setTimeout(() => {
+        fetchActivitiesForContact(contactId);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => {
+      setContactActivities([]);
+      setContactDetailMeta(null);
+      setContactActivitiesError('');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [selectedContact, fetchActivitiesForContact]);
+
+  const mergedContactCompanies = useMemo(() => {
+    const map = new Map();
+    for (const comp of contactDetailMeta?.associatedCompanies || []) {
+      map.set(String(comp.id), comp);
+    }
+    if (detailAssociatedCompany && !map.has(String(detailAssociatedCompany.id))) {
+      map.set(String(detailAssociatedCompany.id), {
+        id: String(detailAssociatedCompany.id),
+        name: detailAssociatedCompany.name,
+        domain: detailAssociatedCompany.domain || '',
+        industry: detailAssociatedCompany.industry || '',
+        type: detailAssociatedCompany.type || ''
+      });
+    }
+    return Array.from(map.values());
+  }, [contactDetailMeta, detailAssociatedCompany]);
+
+  const mergedContactDeals = useMemo(() => {
+    const map = new Map();
+    for (const d of contactDetailMeta?.associatedDeals || []) {
+      map.set(String(d.id), d);
+    }
+    for (const d of detailAssociatedDeals) {
+      const key = String(d.id);
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          name: d.dealname || d.name,
+          amount: Number(d.amount || 0),
+          stage: d.dealstage || d.stage || ''
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [contactDetailMeta, detailAssociatedDeals]);
+
+  const selectedContactProperties = useMemo(() => {
+    if (!selectedContact) return [];
+    const resolvedOwner = contactDetailMeta?.ownerName || getOwnerName(selectedContact.hubspot_owner_id);
+    const props = [
+      {
+        label: 'Email',
+        searchText: selectedContact.email || '',
+        value: selectedContact.email ? (
+          <a href={`mailto:${selectedContact.email}`} className="text-[#EE3124] hover:underline break-all">
+            {selectedContact.email}
+          </a>
+        ) : '--'
+      },
+      {
+        label: 'Phone',
+        searchText: selectedContact.phone || '',
+        value: selectedContact.phone && !/[a-wy-z]/i.test(selectedContact.phone) ? (
+          <a href={`tel:${selectedContact.phone}`} className="text-slate-800 hover:underline">
+            {selectedContact.phone}
+          </a>
+        ) : '--'
+      },
+      {
+        label: 'Contact owner',
+        searchText: resolvedOwner,
+        value: <span className="font-bold text-slate-900">{resolvedOwner}</span>
+      },
+      {
+        label: 'Job title',
+        searchText: selectedContact.jobtitle || selectedContact.jobTitle || '',
+        value: selectedContact.jobtitle || selectedContact.jobTitle || '--'
+      },
+      {
+        label: 'Lifecycle stage',
+        searchText: selectedContact.lifecyclestage || selectedContact.lifecycleStage || '',
+        value: getLifecycleBadge(selectedContact.lifecyclestage || selectedContact.lifecycleStage)
+      },
+      {
+        label: 'Lead status',
+        searchText: selectedContact.hs_lead_status || selectedContact.leadStatus || '',
+        value: (selectedContact.hs_lead_status || selectedContact.leadStatus)
+          ? getLeadStatusBadge(selectedContact.hs_lead_status || selectedContact.leadStatus)
+          : '--'
+      },
+      {
+        label: 'Last contacted',
+        value: contactDetailMeta?.lastContacted ? formatDateTime(contactDetailMeta.lastContacted) : '--'
+      },
+      {
+        label: 'Record source',
+        value: getRecordSourceBadge(
+          selectedContact.record_source,
+          selectedContact.record_source_label,
+          selectedContact.record_source_detail
+        )
+      },
+      {
+        label: 'Ingestion channel',
+        value: getSourceBadge(selectedContact.lead_source, selectedContact.created_by)
+      },
+      {
+        label: 'Created by',
+        value: getCreatorBadge(selectedContact.created_by)
+      }
+    ];
+
+    if (selectedContact.old_contact_owner) {
+      props.push({
+        label: 'Second contact owner',
+        value: formatMultiSelectLabels(selectedContact.old_contact_owner, secondContactOwnerOptions)
+      });
+    }
+    if (selectedContact.technology) {
+      props.push({
+        label: 'Technology',
+        value: formatMultiSelectLabels(selectedContact.technology, technologyOptions)
+      });
+    }
+    if (selectedContact.leadsource) {
+      props.push({ label: 'Leadsource', value: selectedContact.leadsource });
+    }
+    if (selectedContact.service_interested_in) {
+      props.push({
+        label: 'Service interested in',
+        value: formatMultiSelectLabels(selectedContact.service_interested_in, serviceInterestedOptions)
+      });
+    }
+    if (selectedContact.wix_market_place_service) {
+      props.push({ label: 'Wix market place service', value: selectedContact.wix_market_place_service });
+    }
+    if (selectedContact.select_country) {
+      props.push({ label: 'Country', value: selectedContact.select_country });
+    }
+    if (selectedContact.hs_marketable_status) {
+      props.push({
+        label: 'Marketing status',
+        value: String(selectedContact.hs_marketable_status) === 'true' ? 'Marketing contact' : 'Non-marketing contact'
+      });
+    }
+    if (selectedContact.createdate) {
+      props.push({ label: 'Created date', value: formatDateTime(selectedContact.createdate) });
+    }
+    if (selectedContact.subject || selectedContact.message) {
+      props.push({
+        label: 'Website form inquiry',
+        searchText: `${selectedContact.subject || ''} ${selectedContact.message || ''}`,
+        value: (
+          <div className="space-y-1">
+            {selectedContact.subject && <div className="font-bold">{selectedContact.subject}</div>}
+            {selectedContact.message && <div className="whitespace-pre-wrap text-slate-600">{selectedContact.message}</div>}
+          </div>
+        )
+      });
+    }
+
+    return props;
+  }, [selectedContact, contactDetailMeta, secondContactOwnerOptions, technologyOptions, serviceInterestedOptions, formatMultiSelectLabels, getOwnerName]);
+
+  const handleAddContactNote = useCallback(async (noteText) => {
+    if (!selectedContact?.id) return;
+    const res = await fetch('/api/contacts', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'add-note',
+        contactId: selectedContact.id,
+        recordName: selectedContact.name || selectedContact.email || '',
+        noteText
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Failed to save note to HubSpot.');
+    }
+    await fetchActivitiesForContact(selectedContact.id);
+  }, [selectedContact, getAuthHeaders, fetchActivitiesForContact]);
+
+  const handleCompleteContactTask = useCallback(async (taskObj) => {
+    if (!onCompleteTask || !taskObj?.id) return;
+    const rawId = String(taskObj.id).replace(/^task_/, '');
+    setContactActivities(prev => prev.map(a => (
+      a.type === 'task' && String(a.id).replace(/^task_/, '') === rawId
+        ? { ...a, status: 'COMPLETED' }
+        : a
+    )));
+    await onCompleteTask({ ...taskObj, id: rawId });
+  }, [onCompleteTask]);
+
+  const selectedContactTasks = useMemo(() => {
+    if (!selectedContact) return [];
+    const contactIdStr = String(selectedContact.id);
+    const map = new Map();
+    for (const t of tasks || []) {
+      if ((t.associatedContacts || []).some(c => String(c.id) === contactIdStr)) {
+        map.set(String(t.id), {
+          id: String(t.id),
+          subject: t.subject,
+          status: t.status,
+          dueDate: t.dueDate
+        });
+      }
+    }
+    for (const a of contactActivities || []) {
+      if (a.type === 'task') {
+        const rawId = String(a.id).replace(/^task_/, '');
+        if (!map.has(rawId)) {
+          map.set(rawId, {
+            id: rawId,
+            subject: a.title,
+            status: a.status,
+            dueDate: a.dueDate || a.timestamp
+          });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [selectedContact, tasks, contactActivities]);
+
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
-      {/* Top Filter & Action Bar */}
+      {selectedContact ? (
+        <div className="flex-1 min-h-0 overflow-y-auto pb-6 pr-0.5">
+          <RecordPageLayout
+            key={selectedContact.id}
+            initialTab="overview"
+            backLabel="Contacts"
+            onBack={() => setSelectedContact(null)}
+            title={selectedContact.name || 'Unnamed Contact'}
+            subtitle={`Contact ID #${selectedContact.id}`}
+            icon={(
+              <span className="font-black text-base">
+                {(selectedContact.name || 'C')[0].toUpperCase()}
+              </span>
+            )}
+            badges={(
+              <>
+                {getLifecycleBadge(selectedContact.lifecyclestage || selectedContact.lifecycleStage)}
+                {(selectedContact.hs_lead_status || selectedContact.leadStatus) &&
+                  getLeadStatusBadge(selectedContact.hs_lead_status || selectedContact.leadStatus)}
+              </>
+            )}
+            highlights={[
+              {
+                label: 'Email',
+                value: selectedContact.email || '--'
+              },
+              {
+                label: 'Phone',
+                value: selectedContact.phone && !/[a-wy-z]/i.test(selectedContact.phone)
+                  ? selectedContact.phone
+                  : '--'
+              },
+              {
+                label: 'Lifecycle',
+                value: getLifecycleBadge(selectedContact.lifecyclestage || selectedContact.lifecycleStage)
+              }
+            ]}
+            aboutTitle="About this contact"
+            properties={selectedContactProperties}
+            canQuickNote={canEdit}
+            headerActions={(
+              <a
+                href={`https://app.hubspot.com/contacts/245317936/record/0-1/${selectedContact.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#EE3124] bg-orange-50 hover:bg-orange-100 border border-orange-200/80 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open in HubSpot</span>
+              </a>
+            )}
+            onScheduleTask={canCreateTask && onScheduleFollowUp ? () => {
+              const comp = mergedContactCompanies?.[0] || detailAssociatedCompany || null;
+              const firstDeal = mergedContactDeals?.[0] || null;
+              onScheduleFollowUp({ contact: selectedContact, company: comp, deal: firstDeal });
+            } : undefined}
+            onEdit={canEdit ? () => handleStartEdit(selectedContact) : undefined}
+            onDelete={canDelete ? () => setDeletingContact(selectedContact) : undefined}
+            onRefresh={() => fetchActivitiesForContact(selectedContact.id)}
+            refreshing={loadingContactActivities}
+            overviewComponent={({ onSwitchToActivities, onFocusNote }) => {
+              const dealsPipelineVal = mergedContactDeals.reduce((sum, d) => sum + Number(d.amount || 0), 0);
+              return (
+                <RecordOverviewPanel
+                  metrics={[
+                    {
+                      label: 'Linked Deals',
+                      value: mergedContactDeals.length,
+                      sub: dealsPipelineVal > 0 ? `$${dealsPipelineVal.toLocaleString()} total value` : 'No deal value yet'
+                    },
+                    {
+                      label: 'Open Tasks',
+                      value: selectedContactTasks.filter(t => String(t.status || '').toUpperCase() !== 'COMPLETED').length,
+                      sub: `${selectedContactTasks.length} total tasks`
+                    },
+                    {
+                      label: 'Activities',
+                      value: loadingContactActivities ? '...' : contactActivities.length,
+                      sub: 'Emails, calls & notes'
+                    },
+                    {
+                      label: 'Contact Owner',
+                      value: contactDetailMeta?.ownerName || getOwnerName(selectedContact.hubspot_owner_id),
+                      sub: selectedContact.jobtitle || selectedContact.jobTitle || 'HubSpot Contact'
+                    }
+                  ]}
+                  tasks={selectedContactTasks}
+                  onCompleteTask={canEditTask && onCompleteTask ? handleCompleteContactTask : undefined}
+                  onAddTask={canCreateTask && onScheduleFollowUp ? () => {
+                    const comp = mergedContactCompanies?.[0] || detailAssociatedCompany || null;
+                    const firstDeal = mergedContactDeals?.[0] || null;
+                    onScheduleFollowUp({ contact: selectedContact, company: comp, deal: firstDeal });
+                  } : undefined}
+                  recentActivities={contactActivities}
+                  resolveOwnerName={getOwnerName}
+                  onSwitchToActivities={onSwitchToActivities}
+                  onFocusNote={canEdit ? onFocusNote : undefined}
+                />
+              );
+            }}
+            timelineComponent={({ noteInputRef }) => (
+              <RecordActivityTimeline
+                activities={contactActivities}
+                loading={loadingContactActivities}
+                error={contactActivitiesError}
+                onRefresh={() => fetchActivitiesForContact(selectedContact.id)}
+                resolveOwnerName={getOwnerName}
+                recordTitle={selectedContact.name || 'this contact'}
+                emptyHint="No emails, calls, notes, tasks, or meetings found for this contact."
+                onAddNote={canEdit ? handleAddContactNote : undefined}
+                onCompleteTask={canEditTask && onCompleteTask ? handleCompleteContactTask : undefined}
+                noteInputRef={noteInputRef}
+              />
+            )}
+            associationsComponent={(
+              <RecordAssociationsSidebar
+                tasks={selectedContactTasks}
+                onCompleteTask={canEditTask && onCompleteTask ? handleCompleteContactTask : undefined}
+                onAddTask={canCreateTask && onScheduleFollowUp ? () => {
+                  const comp = mergedContactCompanies?.[0] || detailAssociatedCompany || null;
+                  const firstDeal = mergedContactDeals?.[0] || null;
+                  onScheduleFollowUp({ contact: selectedContact, company: comp, deal: firstDeal });
+                } : undefined}
+                companies={mergedContactCompanies}
+                deals={mergedContactDeals}
+                showContacts={false}
+                showCompanies
+                showDeals
+                onOpenCompany={onOpenCompany}
+                onOpenDeal={onOpenDeal}
+                resolveDealStageLabel={(st) => formatDealStageLabel(st, pipelines)}
+              />
+            )}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Top Filter & Action Bar */}
       <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] space-y-2.5 shrink-0">
         {/* Row 1: Search + Primary Actions */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -2108,302 +2519,8 @@ export default function ContactsView({
         )}
       </div>
 
-      {/* Detail View Modal */}
-      {selectedContact && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-950/40 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[88vh] overflow-y-auto animate-modal-pop">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#F7941D] to-[#EE3124] text-white font-black text-base flex items-center justify-center shadow-md shadow-orange-500/20">
-                  {(selectedContact.name || 'C')[0].toUpperCase()}
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">
-                    {selectedContact.name || 'Unnamed Contact'}
-                  </h3>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-xs text-slate-500 font-semibold">ID: #{selectedContact.id}</span>
-                    {getLifecycleBadge(selectedContact.lifecyclestage)}
-                    {selectedContact.hs_lead_status && getLeadStatusBadge(selectedContact.hs_lead_status)}
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedContact(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Content Details */}
-            <div className="space-y-3 text-xs sm:text-sm">
-              {/* Email & Phone */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-[#EE3124]" />
-                    <span>Email Address</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900 truncate">{selectedContact.email || '—'}</div>
-                  {selectedContact.email && (
-                    <a
-                      href={`mailto:${selectedContact.email}`}
-                      className="text-[11px] font-bold text-[#EE3124] hover:underline inline-block mt-0.5"
-                    >
-                      Send Email →
-                    </a>
-                  )}
-                </div>
-
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Phone Number</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900 truncate">
-                    {selectedContact.phone && !/[a-wy-z]/i.test(selectedContact.phone) ? selectedContact.phone : '—'}
-                  </div>
-                  {selectedContact.phone && !/[a-wy-z]/i.test(selectedContact.phone) && (
-                    <a
-                      href={`tel:${selectedContact.phone}`}
-                      className="text-[11px] font-bold text-amber-600 hover:underline inline-block mt-0.5"
-                    >
-                      Call Phone →
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              {/* Owner & Job Title */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-blue-500" />
-                    <span>Contact Owner</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900">
-                    {getOwnerName(selectedContact.hubspot_owner_id)}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Briefcase className="w-3.5 h-3.5 text-purple-500" />
-                    <span>Job Title</span>
-                  </div>
-                  <div className="font-extrabold text-slate-900">
-                    {selectedContact.jobtitle || '—'}
-                  </div>
-                </div>
-              </div>
-
-              {/* HubSpot Record Source & Channel */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>HubSpot Record Source</span>
-                  </div>
-                  <div>
-                    {getRecordSourceBadge(
-                      selectedContact.record_source,
-                      selectedContact.record_source_label,
-                      selectedContact.record_source_detail
-                    )}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Cloud className="w-3.5 h-3.5 text-blue-500" />
-                    <span>Ingestion Channel</span>
-                  </div>
-                  <div>{getSourceBadge(selectedContact.lead_source, selectedContact.created_by)}</div>
-                </div>
-              </div>
-
-              {/* Extended HubSpot CRM Properties */}
-              {(selectedContact.old_contact_owner ||
-                selectedContact.technology ||
-                selectedContact.leadsource ||
-                selectedContact.service_interested_in ||
-                selectedContact.wix_market_place_service ||
-                selectedContact.select_country ||
-                selectedContact.hs_marketable_status) && (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {selectedContact.old_contact_owner && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Second Contact Owner</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">
-                        {formatMultiSelectLabels(selectedContact.old_contact_owner, secondContactOwnerOptions)}
-                      </div>
-                    </div>
-                  )}
-                  {selectedContact.technology && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Technology</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">
-                        {formatMultiSelectLabels(selectedContact.technology, technologyOptions)}
-                      </div>
-                    </div>
-                  )}
-                  {selectedContact.leadsource && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Leadsource</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.leadsource}</div>
-                    </div>
-                  )}
-                  {selectedContact.service_interested_in && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Service Interested In</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">
-                        {formatMultiSelectLabels(selectedContact.service_interested_in, serviceInterestedOptions)}
-                      </div>
-                    </div>
-                  )}
-                  {selectedContact.wix_market_place_service && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Wix Market Place Service</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.wix_market_place_service}</div>
-                    </div>
-                  )}
-                  {selectedContact.select_country && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Select Country</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedContact.select_country}</div>
-                    </div>
-                  )}
-                  {selectedContact.hs_marketable_status && (
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Marketing Contact Status</div>
-                      <div className="font-bold text-xs text-slate-800 mt-0.5">
-                        {String(selectedContact.hs_marketable_status) === 'true' ? 'Marketing contact' : 'Non-marketing contact'}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Associated Company Card */}
-              {detailAssociatedCompany && (
-                <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-slate-50 border border-blue-200 space-y-1.5">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Associated Company</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="font-extrabold text-xs text-slate-900">{detailAssociatedCompany.name}</div>
-                      <div className="text-[11px] text-slate-500">{detailAssociatedCompany.domain || 'No domain'}</div>
-                    </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                      ID: #{detailAssociatedCompany.id}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Associated Deals List */}
-              {detailAssociatedDeals.length > 0 && (
-                <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50/70 via-teal-50/30 to-slate-50 border border-emerald-200 space-y-2">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                    <Briefcase className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Associated Deals ({detailAssociatedDeals.length})</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {detailAssociatedDeals.map(d => (
-                      <div key={d.id} className="p-2 rounded-xl bg-white border border-emerald-100 flex items-center justify-between shadow-2xs">
-                        <div>
-                          <div className="font-bold text-xs text-slate-900">{d.dealname || d.name}</div>
-                          <div className="text-[10px] text-slate-500 font-semibold">{formatDealStageLabel(d.dealstage, pipelines)}</div>
-                        </div>
-                        <div className="font-black text-xs text-emerald-700">
-                          ${Number(d.amount || 0).toLocaleString()}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Inbound Website Message (Only displayed if inbound message exists) */}
-              {(selectedContact.message || selectedContact.subject) && (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <MessageSquare className="w-3 h-3 text-slate-400" />
-                    <span>Inbound Website Submission Info</span>
-                  </div>
-                  {selectedContact.subject && (
-                    <div className="text-xs text-slate-700 font-bold">
-                      Subject: <span className="font-medium text-slate-600">{selectedContact.subject}</span>
-                    </div>
-                  )}
-                  {selectedContact.message && (
-                    <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-36 overflow-y-auto font-sans p-2.5 bg-white rounded-xl border border-slate-200/80 font-medium">
-                      {selectedContact.message}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Creator & Lead Source Attribution Card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-purple-50/80 via-slate-50 to-orange-50/40 border border-purple-200/80 flex items-center justify-between">
-                <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 mb-1">Created By</div>
-                  {getCreatorBadge(selectedContact.created_by)}
-                </div>
-                <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1 text-right">Lead Source</div>
-                  {getSourceBadge(selectedContact.lead_source, selectedContact.created_by)}
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleStartEdit(selectedContact);
-                      setSelectedContact(null);
-                    }}
-                    className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Edit Contact</span>
-                  </button>
-                )}
-                {canCreateTask && onScheduleFollowUp && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const c = selectedContact;
-                      const comp = detailAssociatedCompany;
-                      const firstDeal = detailAssociatedDeals?.[0] || null;
-                      setSelectedContact(null);
-                      onScheduleFollowUp({ contact: c, company: comp, deal: firstDeal });
-                    }}
-                    className="px-4 py-2.5 rounded-2xl bg-teal-50 hover:bg-[#00A389] text-[#007a8c] hover:text-white border border-teal-200 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <ListTodo className="w-3.5 h-3.5" />
-                    <span>+ Follow-up Task</span>
-                  </button>
-                )}
-              </div>
-              <button
-                onClick={() => setSelectedContact(null)}
-                className="px-5 py-2.5 rounded-2xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition-colors ml-auto cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {/* Contact Details Modal removed — replaced by HubSpot-style 3-column RecordPageLayout */}
+        </>
       )}
 
       {/* Edit Contact Modal - Pure HubSpot Native Fields */}

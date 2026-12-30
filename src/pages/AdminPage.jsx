@@ -561,58 +561,6 @@ function AdminDashboardContent() {
     }
   }, [can, getAuthHeaders, showHeaderTaskFeedback]);
 
-  const handleQuickSnoozeTask = useCallback(async (taskObj, minutesOrPreset = 60) => {
-    if (!taskObj || !can('edit', 'tasks')) return;
-    let nextDueDate;
-    if (minutesOrPreset === 'TOMORROW') {
-      const d = new Date();
-      d.setDate(d.getDate() + 1);
-      d.setHours(8, 0, 0, 0);
-      nextDueDate = d;
-    } else {
-      const mins = Number(minutesOrPreset) || 60;
-      nextDueDate = new Date(Date.now() + mins * 60 * 1000);
-    }
-    const nextIso = nextDueDate.toISOString();
-    const prevDue = taskObj.dueDate;
-    const prevRem = taskObj.reminderAt;
-
-    setTasks(prev => prev.map(item => (
-      item.id === taskObj.id ? { ...item, dueDate: nextIso, reminderAt: nextIso, reminderType: 'AT_DUE', reminderLabel: 'At task due time' } : item
-    )));
-    try {
-      const res = await fetch('/api/tasks', {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          id: taskObj.id,
-          dueDate: nextIso,
-          reminderType: 'AT_DUE'
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || 'Failed to snooze task');
-      if (data.formattedTask) {
-        setTasks(prev => prev.map(item => (item.id === taskObj.id ? data.formattedTask : item)));
-        setSelectedTask(prev => (prev && prev.id === taskObj.id ? data.formattedTask : prev));
-      }
-      showHeaderTaskFeedback({
-        kind: 'info',
-        title: `Snoozed: ${taskObj.subject}`,
-        subtitle: minutesOrPreset === 'TOMORROW' ? 'Rescheduled to Tomorrow 8:00 AM' : `Rescheduled +${Number(minutesOrPreset) || 60} min in HubSpot`
-      });
-    } catch (err) {
-      setTasks(prev => prev.map(item => (
-        item.id === taskObj.id ? { ...item, dueDate: prevDue, reminderAt: prevRem } : item
-      )));
-      showHeaderTaskFeedback({
-        kind: 'error',
-        title: `Could not snooze "${taskObj.subject}"`,
-        subtitle: err.message || 'HubSpot rejected the snooze update.'
-      });
-    }
-  }, [can, getAuthHeaders, showHeaderTaskFeedback]);
-
   const triggerAutoRetry = useCallback(async () => {
     if (!can('view', 'retry')) return;
     try {
@@ -856,7 +804,6 @@ function AdminDashboardContent() {
           companies={can('view', 'companies') ? filteredCompanies : []}
           deals={can('view', 'deals') ? filteredDeals : []}
           tasks={can('view', 'tasks') ? tasks : []}
-          canEditTasks={can('edit', 'tasks')}
           onOpenTasks={(tab = 'all') => {
             setTaskViewTab(tab || 'all');
             setActiveTab('tasks');
@@ -877,8 +824,6 @@ function AdminDashboardContent() {
             setSelectedTask(taskObj);
             setActiveTab('tasks');
           }}
-          onCompleteTask={handleQuickCompleteTask}
-          onSnoozeTask={handleQuickSnoozeTask}
         />
 
         {/* Dynamic View Body */}
@@ -930,6 +875,7 @@ function AdminDashboardContent() {
                 refreshTrigger={contactsRefreshKey}
                 companies={companies}
                 deals={deals}
+                tasks={can('view', 'tasks') ? tasks : []}
                 pipelines={pipelines}
                 loading={loading}
                 error={error}
@@ -946,6 +892,17 @@ function AdminDashboardContent() {
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onDealCreated={handleOptimisticDealCreated}
                 onScheduleFollowUp={handleScheduleFollowUp}
+                onCompleteTask={can('edit', 'tasks') ? handleQuickCompleteTask : undefined}
+                onOpenCompany={(comp) => {
+                  const full = companies.find(x => String(x.id) === String(comp.id)) || comp;
+                  setSelectedCompany(full);
+                  setActiveTab('companies');
+                }}
+                onOpenDeal={(deal) => {
+                  const full = deals.find(x => String(x.id) === String(deal.id)) || deal;
+                  setSelectedDeal(full);
+                  setActiveTab('deals');
+                }}
               />
             ) : (
               <AccessRestrictedView
@@ -960,6 +917,7 @@ function AdminDashboardContent() {
             can('view', 'companies') ? (
               <CompaniesView
                 companies={filteredCompanies}
+                tasks={can('view', 'tasks') ? tasks : []}
                 loading={loading}
                 error={error}
                 globalSearchQuery={searchQuery}
@@ -968,6 +926,19 @@ function AdminDashboardContent() {
                 onRefreshCompanies={() => loadCompanies(true)}
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onCompanyDeleted={handleOptimisticCompanyDeleted}
+                pipelines={pipelines}
+                onScheduleFollowUp={can('create', 'tasks') ? handleScheduleFollowUp : undefined}
+                onCompleteTask={can('edit', 'tasks') ? handleQuickCompleteTask : undefined}
+                onOpenContact={(contact) => {
+                  const full = contacts.find(x => String(x.id) === String(contact.id)) || contact;
+                  setSelectedContact(full);
+                  setActiveTab('contacts');
+                }}
+                onOpenDeal={(deal) => {
+                  const full = deals.find(x => String(x.id) === String(deal.id)) || deal;
+                  setSelectedDeal(full);
+                  setActiveTab('deals');
+                }}
               />
             ) : (
               <AccessRestrictedView
@@ -991,6 +962,7 @@ function AdminDashboardContent() {
                 setSelectedDeal={setSelectedDeal}
                 contacts={contacts}
                 companies={companies}
+                tasks={can('view', 'tasks') ? tasks : []}
                 onRefreshDeals={() => loadDeals(true)}
                 onRefreshContacts={() => loadContacts(false)}
                 onRefreshCompanies={() => loadCompanies(true)}
@@ -1000,6 +972,17 @@ function AdminDashboardContent() {
                 onCompanyCreated={handleOptimisticCompanyCreated}
                 onContactCreated={handleOptimisticContactCreated}
                 onScheduleFollowUp={handleScheduleFollowUp}
+                onCompleteTask={can('edit', 'tasks') ? handleQuickCompleteTask : undefined}
+                onOpenContact={(contact) => {
+                  const full = contacts.find(x => String(x.id) === String(contact.id)) || contact;
+                  setSelectedContact(full);
+                  setActiveTab('contacts');
+                }}
+                onOpenCompany={(comp) => {
+                  const full = companies.find(x => String(x.id) === String(comp.id)) || comp;
+                  setSelectedCompany(full);
+                  setActiveTab('companies');
+                }}
               />
             ) : (
               <AccessRestrictedView

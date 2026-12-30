@@ -6,7 +6,6 @@ import {
   Search,
   Plus,
   Filter,
-  Building2,
   CheckCircle2,
   X,
   ChevronLeft,
@@ -15,28 +14,18 @@ import {
   Trash2,
   AlertTriangle,
   Check,
-  Users,
-  Mail,
   UserCheck,
   UserPlus,
   Loader2,
   Globe,
-  Calendar,
   ExternalLink,
   Info,
   ChevronDown,
   Eye,
-  DollarSign,
-  Clock,
   Tag,
   ShieldCheck,
   Layers,
-  FileText,
   Activity,
-  ListTodo,
-  RefreshCw,
-  User,
-  MessageSquare,
   ArrowUpDown,
   RotateCcw,
   Flame,
@@ -52,6 +41,10 @@ import SearchableDropdown from '../common/SearchableDropdown';
 import { resolveDealDependentFields, validateDealDependentFields } from '../../utils/dealConditionalRules';
 import DealsKanbanBoard from './DealsKanbanBoard';
 import { getDealColdStatus } from '../../utils/dealHealth';
+import RecordPageLayout from './record/RecordPageLayout';
+import RecordActivityTimeline from './record/RecordActivityTimeline';
+import RecordAssociationsSidebar from './record/RecordAssociationsSidebar';
+import RecordOverviewPanel from './record/RecordOverviewPanel';
 
 const DEAL_TABLE_COLUMNS = [
   { id: 'dealname', label: 'Deal Name', defaultVisible: true, pinned: true, description: 'Deal title and HubSpot Deal ID' },
@@ -94,6 +87,7 @@ export default function DealsView({
   setSelectedDeal: setExternalSelectedDeal,
   contacts = [],
   companies = [],
+  tasks = [],
   onRefreshDeals,
   onRefreshContacts,
   onRefreshCompanies,
@@ -102,7 +96,10 @@ export default function DealsView({
   onDealDeleted,
   onCompanyCreated,
   onContactCreated,
-  onScheduleFollowUp
+  onScheduleFollowUp,
+  onCompleteTask,
+  onOpenContact,
+  onOpenCompany
 }) {
   const { user, getAuthHeaders, can, isSuperAdmin } = useAuth();
   const canCreateTask = can('create', 'tasks');
@@ -143,6 +140,7 @@ export default function DealsView({
 
   // Metadata from HubSpot
   const [owners, setOwners] = useState([]);
+  const [archivedOwners, setArchivedOwners] = useState([]);
 
   // Resolve default HubSpot owner: logged-in user's matching HubSpot seat first, otherwise Hub Dev (info@starkedge.com)
   const currentUserEmail = (user?.email || '').toLowerCase().trim();
@@ -241,6 +239,9 @@ export default function DealsView({
           const data = await ownersRes.value.json();
           if (data.owners && data.owners.length > 0) {
             setOwners(data.owners);
+          }
+          if (Array.isArray(data.archivedOwners)) {
+            setArchivedOwners(data.archivedOwners);
           }
         }
 
@@ -360,7 +361,7 @@ export default function DealsView({
   }, [deals]);
 
   // Render Deal Handled By badge (supports single & multiple team members, prioritizing logged-in user as "You")
-  const getHandlerBadge = (d) => {
+  const getHandlerBadge = useCallback((d) => {
     const rawHandlers = (d.assigned_handlers && d.assigned_handlers.length > 0)
       ? d.assigned_handlers
       : (d.assigned_to
@@ -441,7 +442,7 @@ export default function DealsView({
         </span>
       </span>
     );
-  };
+  }, [currentUserId, user?.email, user?.name]);
 
   const [assignStatusMsg, setAssignStatusMsg] = useState(null); // { type: 'success' | 'error', text: string }
 
@@ -590,24 +591,27 @@ export default function DealsView({
     }
   };
 
-  // View deal details modal state
+  // View deal details page state
   const [localSelectedDeal, setLocalSelectedDeal] = useState(null);
   const selectedDeal = externalSelectedDeal !== undefined ? externalSelectedDeal : localSelectedDeal;
   const setSelectedDeal = setExternalSelectedDeal || setLocalSelectedDeal;
+  const [selectedDealTab, setSelectedDealTab] = useState('activities');
 
-  // Helper to resolve human-readable owner name
-  const getOwnerName = (ownerId) => {
+  // Helper to resolve human-readable owner name (supports active, archived, userId, and team directory)
+  const getOwnerName = useCallback((ownerId) => {
     if (!ownerId) return 'No owner';
-    const found = owners.find(o => String(o.id) === String(ownerId));
+    const key = String(ownerId).trim();
+    const allKnownOwners = [...owners, ...archivedOwners];
+    const found = allKnownOwners.find(o => String(o.id) === key || (o.userId && String(o.userId) === key));
     if (found) {
       return found.name || `${found.firstName || ''} ${found.lastName || ''}`.trim() || found.email || 'HubSpot CRM';
     }
-    const teamFound = teamMembers.find(m => String(m.id) === String(ownerId) || String(m.userId) === String(ownerId) || m.email === ownerId);
+    const teamFound = teamMembers.find(m => String(m.id) === key || String(m.userId) === key || m.email === ownerId);
     if (teamFound) {
       return teamFound.name;
     }
     return `Owner #${ownerId}`;
-  };
+  }, [owners, archivedOwners, teamMembers]);
 
   // Associated contacts for selected deal
   const detailAssociatedContacts = useMemo(() => {
@@ -634,23 +638,11 @@ export default function DealsView({
     }) || null;
   }, [selectedDeal, companies]);
 
-  // Deal Details Modal tab state: 'about' | 'activities'
-  const [dealModalTab, setDealModalTab] = useState('about');
+  // Deal Details Page state
   const [dealActivities, setDealActivities] = useState([]);
+  const [dealDetailMeta, setDealDetailMeta] = useState(null);
   const [loadingActivities, setLoadingActivities] = useState(false);
   const [activitiesError, setActivitiesError] = useState('');
-  const [activityTypeFilter, setActivityTypeFilter] = useState('ALL');
-  const [activitySearchQuery, setActivitySearchQuery] = useState('');
-  const [collapsedActivityIds, setCollapsedActivityIds] = useState(new Set());
-
-  const toggleActivityCollapse = (id) => {
-    setCollapsedActivityIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   const fetchActivitiesForDeal = useCallback(async (dealId) => {
     if (!dealId) return;
@@ -663,6 +655,12 @@ export default function DealsView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load deal activities.');
       setDealActivities(data.activities || []);
+      setDealDetailMeta({
+        ownerName: data.ownerName || '',
+        lastContacted: data.lastContacted || null,
+        associatedContacts: data.associatedContacts || [],
+        associatedCompanies: data.associatedCompanies || []
+      });
     } catch (err) {
       console.error('Failed to load deal activities:', err);
       setActivitiesError(err.message || 'Failed to load deal activities.');
@@ -681,36 +679,48 @@ export default function DealsView({
     }
     const timer = setTimeout(() => {
       setDealActivities([]);
-      setDealModalTab('about');
-      setActivitySearchQuery('');
-      setActivityTypeFilter('ALL');
+      setDealDetailMeta(null);
+      setActivitiesError('');
     }, 0);
     return () => clearTimeout(timer);
   }, [selectedDeal, fetchActivitiesForDeal]);
 
-  const filteredActivities = useMemo(() => {
-    return dealActivities.filter(act => {
-      if (activityTypeFilter !== 'ALL' && act.type !== activityTypeFilter) {
-        return false;
-      }
-      if (activitySearchQuery.trim()) {
-        const q = activitySearchQuery.toLowerCase();
-        const titleMatch = (act.title || '').toLowerCase().includes(q);
-        const bodyMatch = (act.body || '').toLowerCase().includes(q);
-        const stageMatch = (act.stageId || '').toLowerCase().includes(q);
-        return titleMatch || bodyMatch || stageMatch;
-      }
-      return true;
-    });
-  }, [dealActivities, activityTypeFilter, activitySearchQuery]);
-
-  const activityCounts = useMemo(() => {
-    const counts = { ALL: dealActivities.length, task: 0, note: 0, stage_change: 0 };
-    for (const a of dealActivities) {
-      if (counts[a.type] !== undefined) counts[a.type]++;
+  const mergedDetailContacts = useMemo(() => {
+    const map = new Map();
+    for (const c of dealDetailMeta?.associatedContacts || []) {
+      map.set(String(c.id), c);
     }
-    return counts;
-  }, [dealActivities]);
+    for (const c of detailAssociatedContacts) {
+      const key = String(c.id);
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          name: c.name,
+          email: c.email,
+          phone: c.phone,
+          jobTitle: c.jobtitle || c.jobTitle || ''
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [dealDetailMeta, detailAssociatedContacts]);
+
+  const mergedDetailCompanies = useMemo(() => {
+    const map = new Map();
+    for (const comp of dealDetailMeta?.associatedCompanies || []) {
+      map.set(String(comp.id), comp);
+    }
+    if (detailAssociatedCompany && !map.has(String(detailAssociatedCompany.id))) {
+      map.set(String(detailAssociatedCompany.id), {
+        id: String(detailAssociatedCompany.id),
+        name: detailAssociatedCompany.name,
+        domain: detailAssociatedCompany.domain || '',
+        industry: detailAssociatedCompany.industry || '',
+        type: detailAssociatedCompany.type || ''
+      });
+    }
+    return Array.from(map.values());
+  }, [dealDetailMeta, detailAssociatedCompany]);
 
   // Edit & Delete state for deals
   const [editingDeal, setEditingDeal] = useState(null);
@@ -807,6 +817,7 @@ export default function DealsView({
     if (typeof setDeals === 'function') {
       setDeals(prev => (prev || []).map(item => (item.id === deal.id ? { ...item, dealstage: targetStageId } : item)));
     }
+    setSelectedDeal(prev => (prev && String(prev.id) === String(deal.id) ? { ...prev, dealstage: targetStageId } : prev));
     try {
       const res = await fetch('/api/deals', {
         method: 'PUT',
@@ -832,10 +843,14 @@ export default function DealsView({
       if (pbCount > 0 && onRefreshTasks) {
         onRefreshTasks();
       }
+      if (selectedDeal && String(selectedDeal.id) === String(deal.id)) {
+        fetchActivitiesForDeal(deal.id);
+      }
     } catch (err) {
       if (typeof setDeals === 'function') {
         setDeals(prev => (prev || []).map(item => (item.id === deal.id ? { ...item, dealstage: prevStage } : item)));
       }
+      setSelectedDeal(prev => (prev && String(prev.id) === String(deal.id) ? { ...prev, dealstage: prevStage } : prev));
       setAssignStatusMsg({
         type: 'error',
         text: err.message || 'Failed to move deal stage.'
@@ -1943,9 +1958,350 @@ export default function DealsView({
     );
   };
 
+  const selectedDealResolvedOwner = useMemo(() => {
+    if (!selectedDeal) return 'No owner';
+    if (dealDetailMeta?.ownerName) return dealDetailMeta.ownerName;
+    return getOwnerName(selectedDeal.hubspot_owner_id);
+  }, [selectedDeal, dealDetailMeta, getOwnerName]);
+
+  const selectedDealProperties = useMemo(() => {
+    if (!selectedDeal) return [];
+    const leadSources = selectedDeal.hubspot_lead_source
+      ? String(selectedDeal.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean)
+      : [];
+
+    const props = [
+      {
+        label: 'Deal owner',
+        searchText: selectedDealResolvedOwner,
+        value: <span className="font-bold text-slate-900">{selectedDealResolvedOwner}</span>
+      },
+      {
+        label: 'Deal handled by',
+        searchText: selectedDeal.assigned_to || 'Unassigned',
+        value: getHandlerBadge(selectedDeal)
+      },
+      {
+        label: 'Last contacted',
+        searchText: dealDetailMeta?.lastContacted || '',
+        value: dealDetailMeta?.lastContacted ? formatDateTime(dealDetailMeta.lastContacted) : '--'
+      },
+      {
+        label: 'Deal type',
+        searchText: selectedDeal.dealtype || '',
+        value: selectedDeal.dealtype
+          ? <span className="capitalize">{selectedDeal.dealtype.replace(/([a-z])([A-Z])/g, '$1 $2')}</span>
+          : '--'
+      },
+      {
+        label: 'Priority',
+        searchText: selectedDeal.hs_priority || 'Normal',
+        value: (
+          <span className="inline-flex items-center gap-1.5 capitalize">
+            <span className={`w-2 h-2 rounded-full ${
+              (selectedDeal.hs_priority || '').toLowerCase() === 'high'
+                ? 'bg-rose-500'
+                : (selectedDeal.hs_priority || '').toLowerCase() === 'medium'
+                  ? 'bg-amber-500'
+                  : 'bg-slate-400'
+            }`} />
+            {selectedDeal.hs_priority || 'Normal'}
+          </span>
+        )
+      },
+      {
+        label: 'Lead source',
+        searchText: leadSources.join(' '),
+        value: leadSources.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {leadSources.map((ls) => (
+              <span key={ls} className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {ls}
+              </span>
+            ))}
+          </div>
+        ) : '--'
+      },
+      {
+        label: 'Sync origin',
+        searchText: selectedDeal.lead_source || '',
+        value: getSourceBadge(selectedDeal.lead_source, selectedDeal.created_by)
+      },
+      {
+        label: 'Created by',
+        searchText: selectedDeal.created_by || '',
+        value: getCreatorBadge(selectedDeal.created_by)
+      }
+    ];
+
+    if (selectedDeal.service_line) {
+      props.push({ label: 'Service line', searchText: selectedDeal.service_line, value: selectedDeal.service_line });
+    }
+    if (selectedDeal.engagement_type) {
+      props.push({ label: 'Engagement type', searchText: selectedDeal.engagement_type, value: selectedDeal.engagement_type });
+    }
+    if (selectedDeal.lost_reason_category) {
+      props.push({
+        label: 'Lost reason category',
+        searchText: selectedDeal.lost_reason_category,
+        value: <span className="text-rose-700 font-bold">{selectedDeal.lost_reason_category}</span>
+      });
+    }
+    if (selectedDeal.closed_lost_reason) {
+      props.push({
+        label: 'Closed lost reason',
+        searchText: selectedDeal.closed_lost_reason,
+        value: <span className="whitespace-pre-wrap">{selectedDeal.closed_lost_reason}</span>
+      });
+    }
+    if (selectedDeal.last_client_reply_date) {
+      props.push({ label: 'Last client reply date', value: formatDate(selectedDeal.last_client_reply_date) });
+    }
+    if (selectedDeal.project_start_date) {
+      props.push({ label: 'Project start date', value: formatDate(selectedDeal.project_start_date) });
+    }
+    if (selectedDeal.delivery_date) {
+      props.push({ label: 'Delivery date', value: formatDate(selectedDeal.delivery_date) });
+    }
+    if (selectedDeal.client_email_confirmed) {
+      props.push({
+        label: 'Client email confirmed',
+        value: selectedDeal.client_email_confirmed === 'true' ? 'Yes' : 'No'
+      });
+    }
+    if (selectedDeal.platform_thread_url) {
+      props.push({
+        label: 'Platform thread URL',
+        searchText: selectedDeal.platform_thread_url,
+        value: (
+          <a
+            href={selectedDeal.platform_thread_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#0091ae] hover:underline break-all inline-flex items-center gap-1"
+          >
+            <span>{selectedDeal.platform_thread_url}</span>
+            <ExternalLink className="w-3 h-3 shrink-0" />
+          </a>
+        )
+      });
+    }
+    if (selectedDeal.createdate) {
+      props.push({ label: 'Created date', value: formatDateTime(selectedDeal.createdate) });
+    }
+    if (selectedDeal.description) {
+      props.push({
+        label: 'Description / Notes',
+        searchText: selectedDeal.description,
+        value: <span className="whitespace-pre-wrap leading-relaxed">{selectedDeal.description}</span>
+      });
+    }
+
+    return props;
+  }, [selectedDeal, selectedDealResolvedOwner, dealDetailMeta, getHandlerBadge]);
+
+  const handleAddDealNote = useCallback(async (noteText) => {
+    if (!selectedDeal?.id) return;
+    const res = await fetch('/api/deals', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'add-note',
+        dealId: selectedDeal.id,
+        recordName: selectedDeal.dealname || '',
+        noteText
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Failed to save note to HubSpot.');
+    }
+    await fetchActivitiesForDeal(selectedDeal.id);
+  }, [selectedDeal, getAuthHeaders, fetchActivitiesForDeal]);
+
+  const handleCompleteRecordTask = useCallback(async (taskObj) => {
+    if (!onCompleteTask || !taskObj?.id) return;
+    const rawId = String(taskObj.id).replace(/^task_/, '');
+    setDealActivities(prev => prev.map(a => (
+      a.type === 'task' && String(a.id).replace(/^task_/, '') === rawId
+        ? { ...a, status: 'COMPLETED' }
+        : a
+    )));
+    await onCompleteTask({ ...taskObj, id: rawId });
+  }, [onCompleteTask]);
+
+  const selectedDealTasks = useMemo(() => {
+    if (!selectedDeal) return [];
+    const dealIdStr = String(selectedDeal.id);
+    const map = new Map();
+    for (const t of tasks || []) {
+      if ((t.associatedDeals || []).some(d => String(d.id) === dealIdStr)) {
+        map.set(String(t.id), {
+          id: String(t.id),
+          subject: t.subject,
+          status: t.status,
+          dueDate: t.dueDate
+        });
+      }
+    }
+    for (const a of dealActivities || []) {
+      if (a.type === 'task') {
+        const rawId = String(a.id).replace(/^task_/, '');
+        if (!map.has(rawId)) {
+          map.set(rawId, {
+            id: rawId,
+            subject: a.title,
+            status: a.status,
+            dueDate: a.dueDate || a.timestamp
+          });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [selectedDeal, tasks, dealActivities]);
+
+  const selectedDealPipelineStages = useMemo(() => {
+    if (!selectedDeal) return [];
+    const pipe = activePipelines.find(p => String(p.id) === String(selectedDeal.pipeline)) || activePipelines[0];
+    return pipe?.stages || [];
+  }, [selectedDeal, activePipelines]);
+
+  const selectedDealHealth = useMemo(() => {
+    if (!selectedDeal) return null;
+    const stageLbl = resolveStageName(selectedDeal.dealstage, activePipelines) || '';
+    return getDealColdStatus(selectedDeal, stageLbl, renderNowMs);
+  }, [selectedDeal, activePipelines, renderNowMs]);
+
   return (
     <div className="space-y-3.5 animate-fade-in font-sans flex flex-col h-full min-h-0">
-      {/* Top Controls Bar */}
+      {selectedDeal ? (
+        <div className="flex-1 min-h-0 overflow-y-auto pb-6 pr-0.5">
+          <RecordPageLayout
+            key={`${selectedDeal.id}:${selectedDealTab}`}
+            initialTab={selectedDealTab}
+            backLabel="Deals"
+            onBack={() => setSelectedDeal(null)}
+            title={selectedDeal.dealname || 'Unnamed Deal'}
+            subtitle={`Deal ID #${selectedDeal.id}`}
+            icon={<Briefcase className="w-5 h-5" />}
+            badges={(
+              <>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                  {getPipelineLabel(selectedDeal.pipeline)}
+                </span>
+                {getStageBadge(selectedDeal.dealstage, selectedDeal.pipeline)}
+              </>
+            )}
+            highlights={[
+              {
+                label: 'Amount',
+                value: <span className="text-emerald-700 font-mono">${Number(selectedDeal.amount || 0).toLocaleString()}</span>
+              },
+              {
+                label: 'Close Date',
+                value: selectedDeal.closedate ? formatDate(selectedDeal.closedate) : '--'
+              },
+              {
+                label: 'Pipeline',
+                value: getPipelineLabel(selectedDeal.pipeline)
+              },
+              {
+                label: 'Deal Stage',
+                value: getStageBadge(selectedDeal.dealstage, selectedDeal.pipeline)
+              }
+            ]}
+            aboutTitle="About this deal"
+            properties={selectedDealProperties}
+            canQuickNote={canEdit}
+            headerActions={(
+              <a
+                href={`https://app.hubspot.com/contacts/245317936/record/0-3/${selectedDeal.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#EE3124] bg-orange-50 hover:bg-orange-100 border border-orange-200/80 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open in HubSpot</span>
+              </a>
+            )}
+            onScheduleTask={canCreateTask && onScheduleFollowUp ? () => onScheduleFollowUp({ deal: selectedDeal }) : undefined}
+            onEdit={canEdit ? () => handleStartEditDeal(selectedDeal) : undefined}
+            onDelete={canDelete ? () => setDeletingDeal(selectedDeal) : undefined}
+            onRefresh={() => fetchActivitiesForDeal(selectedDeal.id)}
+            refreshing={loadingActivities}
+            overviewComponent={({ onSwitchToActivities, onFocusNote }) => (
+              <RecordOverviewPanel
+                metrics={[
+                  {
+                    label: 'Deal Value',
+                    value: <span className="text-emerald-700 font-mono">${Number(selectedDeal.amount || 0).toLocaleString()}</span>,
+                    sub: getPipelineLabel(selectedDeal.pipeline)
+                  },
+                  {
+                    label: 'Open Tasks',
+                    value: selectedDealTasks.filter(t => String(t.status || '').toUpperCase() !== 'COMPLETED').length,
+                    sub: `${selectedDealTasks.length} total tasks`
+                  },
+                  {
+                    label: 'Activities',
+                    value: loadingActivities ? '...' : dealActivities.length,
+                    sub: 'Notes, stages & tasks'
+                  },
+                  {
+                    label: 'Deal Owner',
+                    value: selectedDealResolvedOwner,
+                    sub: selectedDeal.assigned_to || 'Unassigned handler'
+                  }
+                ]}
+                stages={selectedDealPipelineStages}
+                currentStageId={selectedDeal.dealstage}
+                onSelectStage={canEdit ? (stageId) => handleMoveDealStage(selectedDeal, stageId) : undefined}
+                updatingStage={movingDealId === selectedDeal.id}
+                healthStatus={selectedDealHealth}
+                tasks={selectedDealTasks}
+                onCompleteTask={can('edit', 'tasks') && onCompleteTask ? handleCompleteRecordTask : undefined}
+                onAddTask={canCreateTask && onScheduleFollowUp ? () => onScheduleFollowUp({ deal: selectedDeal }) : undefined}
+                recentActivities={dealActivities}
+                resolveOwnerName={getOwnerName}
+                resolveStageLabel={(st) => resolveStageName(st, activePipelines)}
+                onSwitchToActivities={onSwitchToActivities}
+                onFocusNote={canEdit ? onFocusNote : undefined}
+              />
+            )}
+            timelineComponent={({ noteInputRef }) => (
+              <RecordActivityTimeline
+                activities={dealActivities}
+                loading={loadingActivities}
+                error={activitiesError}
+                onRefresh={() => fetchActivitiesForDeal(selectedDeal.id)}
+                resolveOwnerName={getOwnerName}
+                resolveStageLabel={(st) => resolveStageName(st, activePipelines)}
+                recordTitle={selectedDeal.dealname || 'this deal'}
+                emptyHint="No tasks, notes, emails, calls, or stage history found for this deal."
+                onAddNote={canEdit ? handleAddDealNote : undefined}
+                onCompleteTask={can('edit', 'tasks') && onCompleteTask ? handleCompleteRecordTask : undefined}
+                noteInputRef={noteInputRef}
+              />
+            )}
+            associationsComponent={(
+              <RecordAssociationsSidebar
+                tasks={selectedDealTasks}
+                onCompleteTask={can('edit', 'tasks') && onCompleteTask ? handleCompleteRecordTask : undefined}
+                onAddTask={canCreateTask && onScheduleFollowUp ? () => onScheduleFollowUp({ deal: selectedDeal }) : undefined}
+                contacts={mergedDetailContacts}
+                companies={mergedDetailCompanies}
+                showContacts
+                showCompanies
+                showDeals={false}
+                onOpenContact={onOpenContact}
+                onOpenCompany={onOpenCompany}
+              />
+            )}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Top Controls Bar */}
       <div className="bg-white p-3.5 sm:px-5 sm:py-3 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.02)] space-y-2.5 shrink-0">
         {/* Row 1: Search + Primary Actions */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -2356,7 +2712,7 @@ export default function DealsView({
               setPipelineFilter(pid);
               setStageFilter('ALL');
             }}
-            onSelectDeal={(d) => { setSelectedDeal(d); setDealModalTab('about'); }}
+            onSelectDeal={(d) => { setSelectedDeal(d); setSelectedDealTab('overview'); }}
             onMoveDealStage={handleMoveDealStage}
             onScheduleFollowUp={onScheduleFollowUp}
             getHandlerBadge={getHandlerBadge}
@@ -2723,7 +3079,7 @@ export default function DealsView({
                         <div className="flex items-center justify-end">
                           <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-slate-100/80 border border-slate-200/80 shadow-2xs hover:bg-slate-100 hover:border-slate-300 transition-all duration-200">
                             <button
-                              onClick={() => { setSelectedDeal(d); setDealModalTab('about'); }}
+                              onClick={() => { setSelectedDeal(d); setSelectedDealTab('overview'); }}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold text-slate-700 hover:text-amber-600 hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
                               title="View Deal Details"
                             >
@@ -2733,7 +3089,7 @@ export default function DealsView({
 
                             <div className="w-px h-3.5 bg-slate-200/80 my-auto" />
                             <button
-                              onClick={() => { setSelectedDeal(d); setDealModalTab('activities'); }}
+                              onClick={() => { setSelectedDeal(d); setSelectedDealTab('activities'); }}
                               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl text-xs font-bold text-slate-700 hover:text-[#EE3124] hover:bg-white transition-all shadow-none hover:shadow-2xs active:scale-95 group/btn cursor-pointer"
                               title="View Deal Activities Timeline"
                             >
@@ -4034,805 +4390,8 @@ export default function DealsView({
         document.body
       )}
 
-      {/* Deal Details Modal */}
-      {selectedDeal && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-950/40 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 border border-slate-200 shadow-2xl space-y-5 my-auto max-h-[88vh] overflow-y-auto animate-modal-pop">
-
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-600 text-white font-black text-base flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
-                  <Briefcase className="w-5 h-5 text-white" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight truncate">
-                    {selectedDeal.dealname || 'Unnamed Deal'}
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2 mt-1">
-                    <span className="text-xs text-slate-500 font-semibold">ID: #{selectedDeal.id}</span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
-                      {getPipelineLabel(selectedDeal.pipeline)}
-                    </span>
-                    {getStageBadge(selectedDeal.dealstage, selectedDeal.pipeline)}
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedDeal(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 ml-2"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Top Navigation Tabs: About Deal vs Deal Activities */}
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/80">
-              <button
-                type="button"
-                onClick={() => setDealModalTab('about')}
-                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${dealModalTab === 'about'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
-                  }`}
-              >
-                <FileText className="w-3.5 h-3.5 text-amber-500" />
-                <span>About Deal</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDealModalTab('activities')}
-                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${dealModalTab === 'activities'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
-                  }`}
-              >
-                <Activity className="w-3.5 h-3.5 text-[#EE3124]" />
-                <span>Deal Activities</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${dealModalTab === 'activities'
-                  ? 'bg-orange-100 text-[#EE3124]'
-                  : 'bg-slate-200 text-slate-600'
-                  }`}>
-                  {loadingActivities ? '...' : dealActivities.length}
-                </span>
-              </button>
-            </div>
-
-            {/* Content Details: About Deal View */}
-            {dealModalTab === 'about' && (
-              <div className="space-y-3.5 text-xs sm:text-sm">
-
-                {/* Amount & Projected Close Date Banner */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
-                    <div className="text-[10px] uppercase font-bold text-emerald-700 flex items-center gap-1.5">
-                      <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Deal Amount</span>
-                    </div>
-                    <div className="text-xl font-black text-emerald-700 font-mono">
-                      ${Number(selectedDeal.amount || 0).toLocaleString()}
-                    </div>
-                    <div className="text-[10px] text-emerald-600 font-medium">HubSpot CRM Value</div>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-blue-500" />
-                      <span>Projected Close Date</span>
-                    </div>
-                    <div className="font-extrabold text-slate-900 text-sm">
-                      {formatDate(selectedDeal.closedate)}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-medium">Target close date</div>
-                  </div>
-                </div>
-
-                {/* Deal Handled By & HubSpot Owner */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-purple-500" />
-                      <span>Deal Handled By</span>
-                    </div>
-                    <div>
-                      {getHandlerBadge(selectedDeal)}
-                    </div>
-                    {selectedDeal.assigned_to && (
-                      <div className="text-[11px] font-semibold text-slate-600 truncate" title={selectedDeal.assigned_to}>
-                        {selectedDeal.assigned_to}
-                      </div>
-                    )}
-                    {selectedDeal.assigned_user_email && (
-                      <div className="text-[10px] text-slate-400 truncate">{selectedDeal.assigned_user_email}</div>
-                    )}
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-blue-500" />
-                      <span>HubSpot Deal Owner</span>
-                    </div>
-                    <div className="font-extrabold text-slate-900">
-                      {getOwnerName(selectedDeal.hubspot_owner_id)}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-medium">HubSpot CRM Owner</div>
-                  </div>
-                </div>
-
-                {/* Sync Origin & Created By */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Globe className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Sync Origin</span>
-                    </div>
-                    <div>
-                      {getSourceBadge(selectedDeal.lead_source, selectedDeal.created_by)}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <User className="w-3.5 h-3.5 text-indigo-500" />
-                      <span>Created By / Ingestion</span>
-                    </div>
-                    <div>
-                      {getCreatorBadge(selectedDeal.created_by)}
-                    </div>
-                  </div>
-                </div>
-
-                {/* HubSpot Lead Source (Acquisition Channel) */}
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>Lead Source</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(() => {
-                      const lsList = selectedDeal.hubspot_lead_source
-                        ? String(selectedDeal.hubspot_lead_source).split(';').map(s => s.trim()).filter(Boolean)
-                        : [];
-                      if (lsList.length === 0) {
-                        return <span className="text-xs font-semibold text-slate-400">—</span>;
-                      }
-                      return lsList.map(ls => (
-                        <span
-                          key={ls}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs"
-                        >
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          <span>{ls}</span>
-                        </span>
-                      ));
-                    })()}
-                  </div>
-                </div>
-
-                {/* Deal Type & Priority */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-teal-500" />
-                      <span>Deal Type</span>
-                    </div>
-                    <div className="font-extrabold text-slate-900 capitalize">
-                      {selectedDeal.dealtype ? selectedDeal.dealtype.replace(/([a-z])([A-Z])/g, '$1 $2') : '—'}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-rose-500" />
-                      <span>Priority</span>
-                    </div>
-                    <div className="font-extrabold text-slate-900 capitalize">
-                      {selectedDeal.hs_priority || 'Normal'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Stage-Specific & Delivery Properties (About This Deal) */}
-                {(selectedDeal.service_line ||
-                  selectedDeal.platform_thread_url ||
-                  selectedDeal.engagement_type ||
-                  selectedDeal.lost_reason_category ||
-                  selectedDeal.closed_lost_reason ||
-                  selectedDeal.last_client_reply_date ||
-                  selectedDeal.delivery_date ||
-                  selectedDeal.project_start_date ||
-                  selectedDeal.client_email_confirmed) && (
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {selectedDeal.service_line && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Service Line</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedDeal.service_line}</div>
-                      </div>
-                    )}
-                    {selectedDeal.engagement_type && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Engagement Type</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">{selectedDeal.engagement_type}</div>
-                      </div>
-                    )}
-                    {selectedDeal.platform_thread_url && (
-                      <div className="sm:col-span-2">
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Platform Thread URL</div>
-                        <a
-                          href={selectedDeal.platform_thread_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-bold text-xs text-[#0091ae] hover:underline break-all inline-flex items-center gap-1 mt-0.5"
-                        >
-                          <span>{selectedDeal.platform_thread_url}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      </div>
-                    )}
-                    {selectedDeal.lost_reason_category && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Lost Reason Category</div>
-                        <div className="font-bold text-xs text-rose-700 mt-0.5">{selectedDeal.lost_reason_category}</div>
-                      </div>
-                    )}
-                    {selectedDeal.closed_lost_reason && (
-                      <div className="sm:col-span-2">
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Closed Lost Reason</div>
-                        <div className="font-medium text-xs text-slate-700 mt-0.5 whitespace-pre-wrap">{selectedDeal.closed_lost_reason}</div>
-                      </div>
-                    )}
-                    {selectedDeal.client_email_confirmed && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Client Email Confirmed</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">
-                          {selectedDeal.client_email_confirmed === 'true' ? 'Yes' : 'No'}
-                        </div>
-                      </div>
-                    )}
-                    {selectedDeal.project_start_date && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Project Start Date</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.project_start_date)}</div>
-                      </div>
-                    )}
-                    {selectedDeal.delivery_date && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Delivery Date</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.delivery_date)}</div>
-                      </div>
-                    )}
-                    {selectedDeal.last_client_reply_date && (
-                      <div>
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Last Client Reply Date</div>
-                        <div className="font-bold text-xs text-slate-800 mt-0.5">{formatDate(selectedDeal.last_client_reply_date)}</div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Created Date & Time */}
-                {selectedDeal.createdate && (
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Created Date & Time</span>
-                    </div>
-                    <div className="text-xs font-bold text-slate-700">
-                      {formatDateTime(selectedDeal.createdate)}
-                    </div>
-                  </div>
-                )}
-
-                {/* Description / Notes if any */}
-                {selectedDeal.description && (
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Description / Notes</span>
-                    </div>
-                    <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto font-sans p-2.5 bg-white rounded-xl border border-slate-200/80 font-medium">
-                      {selectedDeal.description}
-                    </div>
-                  </div>
-                )}
-
-                {/* Associated Contacts */}
-                {detailAssociatedContacts.length > 0 && (
-                  <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-slate-50 border border-blue-200 space-y-2">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Associated Contact(s) ({detailAssociatedContacts.length})</span>
-                    </div>
-                    <div className="space-y-1.5">
-                      {detailAssociatedContacts.map(c => (
-                        <div key={c.id} className="p-2.5 rounded-xl bg-white border border-blue-100 flex items-center justify-between shadow-2xs">
-                          <div>
-                            <div className="font-bold text-xs text-slate-900">{c.name || 'Unnamed Contact'}</div>
-                            <div className="text-[10px] text-slate-500">{c.email || c.phone || 'No email'}</div>
-                          </div>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                            #{c.id}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Associated Company */}
-                {detailAssociatedCompany && (
-                  <div className="p-3 rounded-2xl bg-gradient-to-r from-purple-50/70 via-pink-50/30 to-slate-50 border border-purple-200 space-y-1.5">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
-                      <Building2 className="w-3.5 h-3.5 text-purple-600" />
-                      <span>Associated Company</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="font-extrabold text-xs text-slate-900">{detailAssociatedCompany.name}</div>
-                        <div className="text-[11px] text-slate-500">{detailAssociatedCompany.domain || 'No domain'}</div>
-                      </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
-                        ID: #{detailAssociatedCompany.id}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-              </div>
-            )}
-
-            {/* Deal Activities Tab View */}
-            {dealModalTab === 'activities' && (
-              <div className="space-y-4 text-xs sm:text-sm">
-
-                {/* Search & Filter Bar */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                  <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      placeholder="Search activities, notes, tasks..."
-                      value={activitySearchQuery}
-                      onChange={(e) => setActivitySearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#EE3124]/20 focus:border-[#EE3124] transition-all"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5 self-end sm:self-auto">
-                    <button
-                      type="button"
-                      disabled={loadingActivities}
-                      onClick={() => fetchActivitiesForDeal(selectedDeal.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                      title="Refresh real-time activities from HubSpot CRM"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${loadingActivities ? 'animate-spin' : ''}`} />
-                      <span>Refresh</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Sub-Filters Matching HubSpot */}
-                <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setActivityTypeFilter('ALL')}
-                    className={`px-3 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'ALL'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                  >
-                    All activities ({dealActivities.length})
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActivityTypeFilter('task')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'task'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                  >
-                    <ListTodo className="w-3 h-3" />
-                    <span>Tasks ({activityCounts.task || 0})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActivityTypeFilter('note')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'note'
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                  >
-                    <MessageSquare className="w-3 h-3" />
-                    <span>Notes ({activityCounts.note || 0})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActivityTypeFilter('stage_change')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-bold text-xs transition-all cursor-pointer ${activityTypeFilter === 'stage_change'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                  >
-                    <Activity className="w-3 h-3" />
-                    <span>Stage Changes ({activityCounts.stage_change || 0})</span>
-                  </button>
-                </div>
-
-                {/* Loading / Error States */}
-                {loadingActivities && (
-                  <div className="py-12 flex flex-col items-center justify-center gap-2.5 text-slate-400">
-                    <Loader2 className="w-7 h-7 text-[#EE3124] animate-spin" />
-                    <p className="text-xs font-semibold">Loading HubSpot deal activities...</p>
-                  </div>
-                )}
-
-                {activitiesError && (
-                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
-                    <span>{activitiesError}</span>
-                  </div>
-                )}
-
-                {/* Timeline Cards Feed */}
-                {!loadingActivities && !activitiesError && (
-                  <>
-                    {filteredActivities.length === 0 ? (
-                      <div className="py-12 text-center space-y-2 bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 p-6">
-                        <Activity className="w-8 h-8 text-slate-300 mx-auto" />
-                        <div className="font-extrabold text-xs text-slate-700">No activities found</div>
-                        <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                          {activitySearchQuery
-                            ? `No activities match "${activitySearchQuery}".`
-                            : 'No tasks, notes, or activities are currently associated with this deal in HubSpot CRM.'}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
-                        {filteredActivities.map((act) => {
-                          const formattedDate = formatDateTime(act.timestamp);
-
-                          // Task Card
-                          if (act.type === 'task') {
-                            const isCompleted = act.status === 'COMPLETED';
-                            const isCollapsed = collapsedActivityIds.has(act.id);
-                            const dueDateObj = act.dueDate || act.timestamp || null;
-                            const dueDateStr = formatDate(dueDateObj);
-                            const dueTimeStr = formatTime(dueDateObj, '11:20 AM');
-
-                            return (
-                              <div
-                                key={act.id}
-                                className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-slate-300 transition-all space-y-3"
-                              >
-                                {/* Header: Expand toggle, Title, Actions, Timestamp */}
-                                <div className="flex items-start justify-between gap-2">
-                                  <div
-                                    onClick={() => toggleActivityCollapse(act.id)}
-                                    className="flex items-center gap-1.5 font-bold text-xs text-slate-800 cursor-pointer select-none hover:text-slate-950"
-                                  >
-                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
-                                    <span>Task assigned to <strong className="text-slate-900">{getOwnerName(act.ownerId)}</strong> via UPW: No next activity</span>
-                                  </div>
-                                  <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium shrink-0">
-                                    <span className="text-slate-500 hover:text-slate-700 cursor-pointer">Actions ▾</span>
-                                    <span>•</span>
-                                    <span>{formattedDate}</span>
-                                  </div>
-                                </div>
-
-                                {/* Checkbox / Strikethrough Task Subject */}
-                                <div className="flex items-center gap-2.5 pl-5">
-                                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${isCompleted ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-600/30' : 'border-2 border-slate-300 text-transparent'
-                                    }`}>
-                                    <Check className="w-3.5 h-3.5" />
-                                  </div>
-                                  <span className={`text-xs ${isCompleted ? 'line-through text-slate-500 font-semibold' : 'font-extrabold text-slate-900'
-                                    }`}>
-                                    {act.title}
-                                  </span>
-                                </div>
-
-                                {!isCollapsed && (
-                                  <>
-                                    {/* Due date & Reminder row */}
-                                    <div className="flex flex-wrap items-center gap-4 text-xs pt-1 pl-5">
-                                      <div className="space-y-1">
-                                        <div className="text-[11px] font-semibold text-slate-500">Due date</div>
-                                        <div className="flex items-center gap-1.5">
-                                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-medium text-xs">
-                                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                                            <span>{dueDateStr}</span>
-                                          </div>
-                                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-medium text-xs">
-                                            <Clock className="w-3.5 h-3.5 text-slate-400" />
-                                            <span>{dueTimeStr}</span>
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      <div className="space-y-1">
-                                        <div className="text-[11px] font-semibold text-slate-500">Reminder</div>
-                                        <div className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-medium text-xs cursor-pointer">
-                                          <span>No reminder</span>
-                                          <ChevronDown className="w-3 h-3 text-slate-400" />
-                                        </div>
-                                      </div>
-
-                                      <div className="space-y-1 pt-4">
-                                        <label className="inline-flex items-center gap-1.5 text-slate-600 text-xs font-medium cursor-pointer">
-                                          <input type="checkbox" disabled className="rounded border-slate-300 text-[#EE3124]" />
-                                          <span>Set to repeat</span>
-                                        </label>
-                                      </div>
-                                    </div>
-
-                                    {/* Task Attributes 5-column grid */}
-                                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 pl-5 border-t border-slate-100 text-xs">
-                                      <div>
-                                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Task stage</div>
-                                        <div className="font-extrabold text-slate-900 inline-flex items-center gap-1">
-                                          <span className={isCompleted ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
-                                            {isCompleted ? 'Completed' : 'Pending'}
-                                          </span>
-                                          <ChevronDown className="w-3 h-3 text-slate-400" />
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Task Type</div>
-                                        <div className="font-extrabold text-slate-900">
-                                          {act.taskType || 'To-do'}
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Priority</div>
-                                        <div className="font-extrabold text-slate-900 inline-flex items-center gap-1.5">
-                                          <span className={`w-2 h-2 rounded-full ${act.priority === 'HIGH' ? 'bg-rose-500' : act.priority === 'MEDIUM' ? 'bg-amber-500' : 'bg-slate-300'}`} />
-                                          <span>{act.priority && act.priority !== 'NONE' ? act.priority : 'None'}</span>
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Queue</div>
-                                        <div className="font-extrabold text-slate-900 inline-flex items-center gap-1">
-                                          <span className="truncate">{act.queue || 'Upwork follow-ups'}</span>
-                                          <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Assigned to</div>
-                                        <div className="font-extrabold text-slate-900 truncate">
-                                          {getOwnerName(act.ownerId)}
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    {/* Task Notes Section */}
-                                    <div className="pt-2 pl-5 space-y-1.5">
-                                      <div className="text-[11px] font-bold text-slate-700">Task Notes</div>
-                                      <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed font-sans whitespace-pre-wrap relative group/note">
-                                        {act.body || 'This open Upwork deal has had no scheduled task or meeting for a day. Check the Upwork thread and either schedule the next touchpoint or move the deal to the right stage.'}
-                                        <Edit3 className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 bottom-2.5 opacity-60 hover:opacity-100 cursor-pointer" />
-                                      </div>
-
-                                      <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500 font-medium">
-                                        <button type="button" className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 cursor-pointer">
-                                          <MessageSquare className="w-3 h-3 text-slate-400" />
-                                          <span>Add comment</span>
-                                        </button>
-                                        <div className="inline-flex items-center gap-1 text-slate-500 cursor-pointer hover:text-slate-800">
-                                          <span>1 association</span>
-                                          <ChevronDown className="w-3 h-3 text-slate-400" />
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </>
-                                )}
-                              </div>
-                            );
-                          }
-
-                          // Note Card
-                          if (act.type === 'note') {
-                            const isCollapsed = collapsedActivityIds.has(act.id);
-                            const noteAuthor = act.authorName || (act.ownerId ? getOwnerName(act.ownerId) : (selectedDeal?.created_by || 'Team Member'));
-                            return (
-                              <div
-                                key={act.id}
-                                className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-2.5 hover:border-slate-300 transition-all"
-                              >
-                                <div className="flex items-center justify-between text-xs">
-                                  <div
-                                    onClick={() => toggleActivityCollapse(act.id)}
-                                    className="flex items-center gap-1.5 font-extrabold text-slate-900 cursor-pointer select-none hover:text-amber-700"
-                                  >
-                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
-                                    <span>Note by {noteAuthor}</span>
-                                  </div>
-                                  <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
-                                    <span className="text-slate-500 hover:text-slate-700 cursor-pointer">Actions ▾</span>
-                                    <span>•</span>
-                                    <span>{formattedDate}</span>
-                                  </div>
-                                </div>
-
-                                {!isCollapsed && (
-                                  <>
-                                    <div className="p-3 bg-amber-50/30 rounded-xl border border-amber-200/60 text-xs text-slate-800 font-medium leading-relaxed font-sans whitespace-pre-wrap">
-                                      {act.body || 'Empty note'}
-                                    </div>
-
-                                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium pt-1">
-                                      <button type="button" className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 cursor-pointer">
-                                        <MessageSquare className="w-3 h-3 text-slate-400" />
-                                        <span>Add comment</span>
-                                      </button>
-                                      <div className="inline-flex items-center gap-1 text-slate-500 cursor-pointer hover:text-slate-800">
-                                        <span>1 association</span>
-                                        <ChevronDown className="w-3 h-3 text-slate-400" />
-                                      </div>
-                                    </div>
-                                  </>
-                                )}
-                              </div>
-                            );
-                          }
-
-                          // Stage Change Card
-                          if (act.type === 'stage_change') {
-                            const actorName = act.authorName || (act.updatedBy ? getOwnerName(act.updatedBy) : (selectedDeal?.created_by || 'Team Member'));
-                            return (
-                              <div
-                                key={act.id}
-                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
-                              >
-                                <div className="flex items-center gap-2.5 flex-wrap">
-                                  <span className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-700 font-black text-[11px]">
-                                    Deal Activity
-                                  </span>
-                                  <span className="text-slate-700 font-medium">
-                                    <strong className="text-slate-900">{actorName}</strong> moved{' '}
-                                    <strong className="text-slate-900">{selectedDeal.dealname}</strong> to{' '}
-                                    {getStageBadge(act.stageName || act.stageId, selectedDeal.pipeline)}
-                                  </span>
-                                  <button type="button" className="text-blue-600 font-bold hover:underline cursor-pointer text-xs">
-                                    View details
-                                  </button>
-                                </div>
-                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
-                                  {formattedDate}
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          // Creation Event Card
-                          if (act.type === 'created') {
-                            const creatorDisplay = act.creatorName || (selectedDeal && selectedDeal.created_by) || (act.ownerId ? getOwnerName(act.ownerId) : 'Local Form Bridge');
-                            const isHubSpotDirect = creatorDisplay === 'HubSpot CRM' || creatorDisplay === 'HubSpot Direct';
-                            const isPublicForm = creatorDisplay === 'Public Lead Form' || creatorDisplay === 'Website Form';
-
-                            let creationText;
-                            if (isPublicForm) {
-                              creationText = <>This deal was created via <strong className="text-slate-900">Public Lead Form</strong></>;
-                            } else if (isHubSpotDirect) {
-                              creationText = <>This deal was created from <strong className="text-slate-900">HubSpot CRM</strong></>;
-                            } else {
-                              creationText = <>This deal was created by <strong className="text-slate-900">{creatorDisplay}</strong></>;
-                            }
-
-                            return (
-                              <div
-                                key={act.id}
-                                className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between gap-3 text-xs"
-                              >
-                                <div className="flex items-center gap-2.5">
-                                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-black text-[11px]">
-                                    Created
-                                  </span>
-                                  <span className="text-slate-700 font-medium">
-                                    {creationText}
-                                  </span>
-                                </div>
-                                <span className="text-[11px] text-slate-400 shrink-0 font-medium">
-                                  {formattedDate}
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          // Generic fallback (call, email, meeting)
-                          return (
-                            <div
-                              key={act.id}
-                              className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="font-extrabold text-xs text-slate-900 capitalize">
-                                  {act.type}: {act.title}
-                                </div>
-                                <span className="text-[10px] text-slate-400 font-medium">
-                                  {formattedDate}
-                                </span>
-                              </div>
-                              {act.body && (
-                                <p className="text-xs text-slate-600">{act.body}</p>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
-                )}
-
-              </div>
-            )}
-
-            {/* Modal Actions Footer */}
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
-              <a
-                href={`https://app.hubspot.com/contacts/245317936/record/0-3/${selectedDeal.id}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#EE3124] bg-orange-50 hover:bg-orange-100 border border-orange-200/80 transition-colors shadow-2xs"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open in HubSpot CRM</span>
-              </a>
-
-              <div className="flex items-center gap-2">
-                {canCreateTask && onScheduleFollowUp && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = selectedDeal;
-                      setSelectedDeal(null);
-                      onScheduleFollowUp({ deal: d });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#007a8c] bg-teal-50 hover:bg-[#00A389] hover:text-white border border-teal-200 transition-colors cursor-pointer"
-                  >
-                    <ListTodo className="w-3.5 h-3.5" />
-                    <span>+ Follow-up Task</span>
-                  </button>
-                )}
-
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = selectedDeal;
-                      setSelectedDeal(null);
-                      handleStartEditDeal(d);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit Deal</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedDeal(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-md shadow-slate-900/10 cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-
-          </div>
-        </div>,
-        document.body
+      {/* Deal Details Modal removed — replaced by full HubSpot-style 3-column RecordPageLayout */}
+        </>
       )}
 
       <TableSettingsModal

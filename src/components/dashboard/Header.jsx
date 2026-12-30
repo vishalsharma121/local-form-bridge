@@ -10,11 +10,11 @@ import {
   CheckCircle2,
   Calendar,
   Bell,
+  BellOff,
   BellRing,
   Clock,
   AlertTriangle,
   ExternalLink,
-  Check,
   Volume2,
   VolumeX,
   X,
@@ -24,7 +24,15 @@ import {
   CheckSquare
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { formatDateTime } from '../../utils/dateFilterUtils';
+import { formatDateTime, formatTime } from '../../utils/dateFilterUtils';
+import {
+  ALERT_SNOOZE_PRESETS,
+  createAlertSnoozeEntry,
+  evaluateTaskAlertSnooze,
+  getAlertInstanceKeyWithSnooze,
+  getBaseAlertKey,
+  isAlertHidden
+} from '../../utils/alertSnoozeUtils';
 
 function playSoftReminderChime() {
   try {
@@ -74,14 +82,11 @@ export default function Header({
   companies = [],
   deals = [],
   tasks = [],
-  canEditTasks = true,
   onOpenTasks,
   onSelectContact,
   onSelectCompany,
   onSelectDeal,
-  onSelectTask,
-  onCompleteTask,
-  onSnoozeTask
+  onSelectTask
 }) {
   const myUserId = Number(user?.id || user?.userId || 0);
   const myNameLower = (user?.name || '').toLowerCase().trim();
@@ -90,7 +95,10 @@ export default function Header({
 
   const myTasksStorageKey = `lfb_alerts_my_tasks_${myUserId || 'guest'}`;
   const soundStorageKey = `lfb_alert_sound_${myUserId || 'guest'}`;
+  const alertsStorageKey = `lfb_alerts_enabled_${myUserId || 'guest'}`;
   const dismissedStorageKey = `lfb_dismissed_alerts_${myUserId || 'guest'}`;
+  const snoozedStorageKey = `lfb_alert_snoozes_${myUserId || 'guest'}`;
+  const hiddenStorageKey = `lfb_hidden_alerts_${myUserId || 'guest'}`;
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showReminderMenu, setShowReminderMenu] = useState(false);
@@ -101,6 +109,14 @@ export default function Header({
       if (saved !== null) return saved === 'true';
     } catch { /* ignore */ }
     return !isAdminRole;
+  });
+  const [alertsEnabled, setAlertsEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem(alertsStorageKey);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
   });
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try {
@@ -119,6 +135,24 @@ export default function Header({
       return {};
     }
   });
+  const [snoozedMap, setSnoozedMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(snoozedStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [hiddenAlertMap, setHiddenAlertMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(hiddenStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
   const [testAlert, setTestAlert] = useState(null);
   const [notifPerm, setNotifPerm] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
   const [isOmniboxOpen, setIsOmniboxOpen] = useState(false);
@@ -129,7 +163,7 @@ export default function Header({
   const searchInputRef = useRef(null);
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    const timer = setInterval(() => setNowMs(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
 
@@ -249,11 +283,10 @@ export default function Header({
     else if (item.kind === 'task' && onSelectTask) onSelectTask(item.record);
   }, [onSelectContact, onSelectCompany, onSelectDeal, onSelectTask]);
 
-  const getAlertInstanceKey = (t) => {
-    if (!t) return '';
-    if (t.id === 'test-alert') return 'test-alert';
-    return `${t.id}:${t.reminderAt || t.dueDate || ''}`;
-  };
+  const getAlertInstanceKey = useCallback(
+    (t) => getAlertInstanceKeyWithSnooze(t, snoozedMap, nowMs),
+    [snoozedMap, nowMs]
+  );
 
   const dismissAlert = useCallback((taskOrId) => {
     if (!taskOrId) return;
@@ -267,7 +300,80 @@ export default function Header({
       try { localStorage.setItem(dismissedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
       return next;
     });
-  }, [dismissedStorageKey]);
+    if (typeof taskOrId === 'object' && taskOrId.id && snoozedMap[String(taskOrId.id)]) {
+      setSnoozedMap(prev => {
+        const next = { ...prev };
+        delete next[String(taskOrId.id)];
+        try { localStorage.setItem(snoozedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
+    }
+  }, [dismissedStorageKey, snoozedStorageKey, getAlertInstanceKey, snoozedMap]);
+
+  const snoozeTaskAlert = useCallback((task, minutes = 60) => {
+    if (!task) return;
+    if (task.id === 'test-alert' || task._isTest) {
+      setTestAlert(null);
+      return;
+    }
+    const idStr = String(task.id);
+    const baseKey = `${idStr}:${task.reminderAt || task.dueDate || ''}`;
+    const prevEntry = snoozedMap[idStr];
+    notifiedIdsRef.current.delete(baseKey);
+    if (prevEntry?.snoozedUntil) {
+      notifiedIdsRef.current.delete(`snooze:${idStr}:${prevEntry.snoozedUntil}`);
+    }
+
+    const entry = createAlertSnoozeEntry(minutes, Date.now());
+    setSnoozedMap(prev => {
+      const next = { ...prev, [idStr]: entry };
+      try { localStorage.setItem(snoozedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+    // Ensure a prior dismissal of this alert doesn't suppress the scheduled snooze re-alert
+    setDismissedMap(prev => {
+      if (!prev[baseKey] && !prev[idStr]) return prev;
+      const next = { ...prev };
+      delete next[baseKey];
+      delete next[idStr];
+      try { localStorage.setItem(dismissedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [snoozedMap, snoozedStorageKey, dismissedStorageKey]);
+
+  const clearTaskAlertSnooze = useCallback((taskId) => {
+    if (!taskId) return;
+    const idStr = String(taskId);
+    setSnoozedMap(prev => {
+      if (!prev[idStr]) return prev;
+      const next = { ...prev };
+      delete next[idStr];
+      try { localStorage.setItem(snoozedStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [snoozedStorageKey]);
+
+  const hideTaskFromAlerts = useCallback((task) => {
+    if (!task || !task.id) return;
+    const baseKey = getBaseAlertKey(task);
+    if (!baseKey) return;
+
+    setHiddenAlertMap(prev => {
+      const next = { ...prev, [baseKey]: Date.now() };
+      try { localStorage.setItem(hiddenStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+    // Also clear any pending snooze so the removed item stays quiet until restored or rescheduled
+    const idStr = String(task.id);
+    if (snoozedMap[idStr]) {
+      clearTaskAlertSnooze(idStr);
+    }
+  }, [hiddenStorageKey, snoozedMap, clearTaskAlertSnooze]);
+
+  const restoreHiddenAlerts = useCallback(() => {
+    setHiddenAlertMap({});
+    try { localStorage.removeItem(hiddenStorageKey); } catch { /* ignore */ }
+  }, [hiddenStorageKey]);
 
   const toggleMyTasksPref = () => {
     setOnlyMyTasks(prev => {
@@ -281,12 +387,27 @@ export default function Header({
     setSoundEnabled(prev => {
       const next = !prev;
       try { localStorage.setItem(soundStorageKey, String(next)); } catch { /* ignore */ }
-      if (next) playSoftReminderChime();
+      if (next && alertsEnabled) playSoftReminderChime();
       return next;
     });
   };
 
-  const { dueReminders, dueTodayList, overdueList, triggeredAlerts } = useMemo(() => {
+  const toggleAlertsPref = async () => {
+    const next = !alertsEnabled;
+    try { localStorage.setItem(alertsStorageKey, String(next)); } catch { /* ignore */ }
+    setAlertsEnabled(next);
+    if (next) {
+      if (soundEnabled) playSoftReminderChime();
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        try {
+          const perm = await Notification.requestPermission();
+          setNotifPerm(perm);
+        } catch { /* ignore */ }
+      }
+    }
+  };
+
+  const { dueReminders, dueTodayList, overdueList, triggeredAlerts, hiddenActiveCount } = useMemo(() => {
     const nowDt = new Date(nowMs);
     const startToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 0, 0, 0, 0).getTime();
     const endToday = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 23, 59, 59, 999).getTime();
@@ -295,6 +416,7 @@ export default function Header({
     const todayItems = [];
     const overdue = [];
     const liveAlerts = [];
+    let hiddenCount = 0;
 
     for (const t of tasks || []) {
       if (!t || t.status === 'COMPLETED') continue;
@@ -304,6 +426,11 @@ export default function Header({
         const isCreator = Number(t.created_by_user_id || 0) === myUserId;
         const dealsMatch = myNameLower && (t.associatedDeals || []).some(d => (d.dealname || '').toLowerCase().includes(myNameLower));
         if (!isOwnerEmail && !isHandler && !isCreator && !dealsMatch) continue;
+      }
+
+      if (isAlertHidden(t, hiddenAlertMap)) {
+        hiddenCount += 1;
+        continue;
       }
 
       let isLiveTrigger = false;
@@ -332,7 +459,12 @@ export default function Header({
         }
       }
 
-      if (isLiveTrigger) {
+      const snoozeState = evaluateTaskAlertSnooze(t.id, snoozedMap, nowMs);
+      if (snoozeState.isSnoozeDue) {
+        isLiveTrigger = true;
+      }
+
+      if (isLiveTrigger && !snoozeState.isSnoozed) {
         const alertKey = getAlertInstanceKey(t);
         const dismissedAt = Number(dismissedMap[alertKey] || dismissedMap[String(t.id)] || 0);
         if (!dismissedAt || (nowMs - dismissedAt) > 12 * 60 * 60 * 1000) {
@@ -350,11 +482,13 @@ export default function Header({
       dueReminders: reminders,
       dueTodayList: todayItems,
       overdueList: overdue,
-      triggeredAlerts: liveAlerts
+      triggeredAlerts: liveAlerts,
+      hiddenActiveCount: hiddenCount
     };
-  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower, myEmailLower, dismissedMap]);
+  }, [tasks, nowMs, onlyMyTasks, myUserId, myNameLower, myEmailLower, dismissedMap, snoozedMap, hiddenAlertMap, getAlertInstanceKey]);
 
   useEffect(() => {
+    if (!alertsEnabled) return;
     const newAlerts = triggeredAlerts.filter(t => !notifiedIdsRef.current.has(getAlertInstanceKey(t)));
     if (newAlerts.length === 0) return;
 
@@ -381,7 +515,7 @@ export default function Header({
         }
       }
     }
-  }, [triggeredAlerts, soundEnabled, onOpenTasks, onSelectTask]);
+  }, [alertsEnabled, triggeredAlerts, soundEnabled, onOpenTasks, onSelectTask, getAlertInstanceKey]);
 
   const handleTriggerTestAlert = () => {
     const sampleTask = triggeredAlerts[0] || dueReminders[0] || overdueList[0];
@@ -416,7 +550,7 @@ export default function Header({
 
   const visibleToastAlerts = [
     ...(testAlert ? [testAlert] : []),
-    ...triggeredAlerts.filter(t => String(t.id) !== String(testAlert?.id || ''))
+    ...(alertsEnabled ? triggeredAlerts.filter(t => String(t.id) !== String(testAlert?.id || '')) : [])
   ].slice(0, 3);
   const getBreadcrumbTitle = () => {
     switch (activeTab) {
@@ -686,18 +820,22 @@ export default function Header({
                 type="button"
                 onClick={() => setShowReminderMenu(prev => !prev)}
                 className={`relative p-2 rounded-xl border transition-colors cursor-pointer ${
-                  dueReminders.length > 0
-                    ? 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
-                    : overdueList.length > 0
-                      ? 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
-                      : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+                  !alertsEnabled
+                    ? 'bg-slate-100 border-slate-200 text-slate-400 hover:bg-slate-200'
+                    : reminderTabItems.length > 0
+                      ? 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+                      : overdueList.length > 0
+                        ? 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
+                        : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
                 }`}
-                title="Task reminders & overdue follow-ups"
+                title={alertsEnabled
+                  ? `Task alerts: ${reminderTabItems.length} due/upcoming, ${overdueList.length} overdue`
+                  : 'Task reminder alerts paused — click to re-enable'}
               >
-                <Bell className="w-4 h-4" />
-                {alertBadgeCount > 0 && (
+                {alertsEnabled ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+                {alertsEnabled && alertBadgeCount > 0 && (
                   <span className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-white flex items-center justify-center ${
-                    dueReminders.length > 0 ? 'bg-amber-500' : 'bg-rose-600'
+                    reminderTabItems.length > 0 ? 'bg-amber-500' : 'bg-rose-600'
                   }`}>
                     {alertBadgeCount > 99 ? '99+' : alertBadgeCount}
                   </span>
@@ -733,7 +871,7 @@ export default function Header({
                         >
                           <BellRing className="w-3.5 h-3.5" />
                         </button>
-                        {notifPerm === 'default' && (
+                        {alertsEnabled && notifPerm === 'default' && (
                           <button
                             type="button"
                             onClick={async () => {
@@ -742,24 +880,33 @@ export default function Header({
                                 setNotifPerm(perm);
                               } catch { /* ignore */ }
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer"
+                            title="Allow browser desktop notifications"
+                            className="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-extrabold cursor-pointer transition-colors"
                           >
-                            Enable Alerts
+                            Allow OS
                           </button>
                         )}
-                        {notifPerm === 'granted' && (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-extrabold">
-                            Alerts On
-                          </span>
-                        )}
-                        {notifPerm === 'denied' && (
+                        {alertsEnabled && notifPerm === 'denied' && (
                           <span
-                            title="Notifications are blocked in browser site settings — in-app toast alerts still work"
-                            className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-600 text-[10px] font-bold"
+                            title="Browser notifications blocked in site settings — in-app toast alerts still work"
+                            className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold"
                           >
                             OS Blocked
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={toggleAlertsPref}
+                          title={alertsEnabled ? 'Click to disable all task reminder alerts' : 'Alerts disabled — click to enable task reminder alerts'}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors ${
+                            alertsEnabled
+                              ? 'bg-emerald-100 hover:bg-rose-100 text-emerald-700 hover:text-rose-700 border-emerald-200 hover:border-rose-200'
+                              : 'bg-slate-200 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 border-slate-300 hover:border-emerald-200'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${alertsEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                          <span>{alertsEnabled ? 'Alerts On' : 'Alerts Off'}</span>
+                        </button>
                       </div>
                     </div>
 
@@ -814,6 +961,7 @@ export default function Header({
                         const contactObj = t.associatedContacts?.[0];
                         const contextLabel = dealObj?.dealname || contactObj?.name || (t.queueNames || [])[0] || '';
                         const isRemTab = effectiveBellTab === 'reminders';
+                        const rowSnooze = evaluateTaskAlertSnooze(t.id, snoozedMap, nowMs);
 
                         return (
                           <div
@@ -858,26 +1006,35 @@ export default function Header({
                                   <ExternalLink className="w-3 h-3" />
                                 </a>
                               )}
-                              {canEditTasks && onSnoozeTask && (
+                              {rowSnooze.isSnoozed ? (
                                 <button
                                   type="button"
-                                  onClick={() => onSnoozeTask(t, 60)}
-                                  title="Snooze +1 hour"
-                                  className="px-1.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-800 text-[10px] font-extrabold cursor-pointer transition-colors"
+                                  onClick={() => clearTaskAlertSnooze(t.id)}
+                                  title={`Snoozed until ${formatTime(rowSnooze.snoozedUntil)} — click to cancel snooze`}
+                                  className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                  <span>{formatTime(rowSnooze.snoozedUntil)}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => snoozeTaskAlert(t, 60)}
+                                  title="Snooze alert for 1 hour (keeps HubSpot task due date unchanged)"
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 text-[10px] font-extrabold cursor-pointer transition-colors"
                                 >
                                   +1h
                                 </button>
                               )}
-                              {canEditTasks && onCompleteTask && (
-                                <button
-                                  type="button"
-                                  onClick={() => { dismissAlert(t); onCompleteTask(t); }}
-                                  title="Mark Completed"
-                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-600 cursor-pointer transition-colors"
-                                >
-                                  <Check className="w-3 h-3" />
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => hideTaskFromAlerts(t)}
+                                title="Remove from alert list (HubSpot task stays unchanged)"
+                                aria-label="Remove task from alerts"
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-transparent hover:border-rose-200 cursor-pointer transition-colors"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             </div>
                           </div>
                         );
@@ -896,16 +1053,28 @@ export default function Header({
                     >
                       View Overdue ({overdueList.length}) →
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowReminderMenu(false);
-                        if (onOpenTasks) onOpenTasks('all');
-                      }}
-                      className="text-xs font-extrabold text-[#00A389] hover:underline cursor-pointer"
-                    >
-                      All Tasks →
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      {hiddenActiveCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={restoreHiddenAlerts}
+                          title="Restore tasks removed from your alert list"
+                          className="text-[11px] font-bold text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                        >
+                          Restore ({hiddenActiveCount})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowReminderMenu(false);
+                          if (onOpenTasks) onOpenTasks('all');
+                        }}
+                        className="text-xs font-extrabold text-[#00A389] hover:underline cursor-pointer"
+                      >
+                        All Tasks →
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -930,6 +1099,7 @@ export default function Header({
             const dealObj = t.associatedDeals?.[0];
             const contactObj = t.associatedContacts?.[0];
             const contextLabel = dealObj?.dealname || contactObj?.name || (t.queueNames || [])[0] || '';
+            const toastSnoozeState = !t._isTest ? evaluateTaskAlertSnooze(t.id, snoozedMap, nowMs) : null;
             return (
               <div
                 key={`toast-${t.id}`}
@@ -942,7 +1112,11 @@ export default function Header({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
-                        {t._isTest ? 'Test Alert Preview' : 'Task Reminder Alert'}
+                        {t._isTest
+                          ? 'Test Alert Preview'
+                          : toastSnoozeState?.isSnoozeDue
+                            ? 'Snoozed Reminder Alert'
+                            : 'Task Reminder Alert'}
                       </div>
                       <button
                         type="button"
@@ -973,49 +1147,49 @@ export default function Header({
                   </button>
                 </div>
 
-                {!t._isTest && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
-                    {canEditTasks && onCompleteTask && (
-                      <button
-                        type="button"
-                        onClick={() => { dismissAlert(t); onCompleteTask(t); }}
-                        className="px-2.5 py-1 rounded-lg bg-[#00A389] hover:bg-[#008f77] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Check className="w-3 h-3" />
-                        <span>Done</span>
-                      </button>
-                    )}
-                    {canEditTasks && onSnoozeTask && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => { dismissAlert(t); onSnoozeTask(t, 60); }}
-                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 text-[11px] font-bold cursor-pointer"
-                        >
-                          Snooze +1h
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { dismissAlert(t); onSnoozeTask(t, 'TOMORROW'); }}
-                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 text-[11px] font-bold cursor-pointer"
-                        >
-                          Tomorrow
-                        </button>
-                      </>
-                    )}
-                    {dealObj?.platformThreadUrl && (
-                      <a
-                        href={dealObj.platformThreadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="ml-auto px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1"
-                      >
-                        <span>Thread</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+                  <span className="text-[10px] font-bold text-slate-400 mr-0.5">Snooze:</span>
+                  {ALERT_SNOOZE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.minutes}
+                      type="button"
+                      onClick={() => snoozeTaskAlert(t, preset.minutes)}
+                      title={`Re-notify in ${preset.label} (keeps HubSpot task date unchanged)`}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
+                        preset.minutes === 60
+                          ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300/80'
+                          : 'bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+
+                  {!t._isTest && onSelectTask && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTask(t);
+                        dismissAlert(t);
+                      }}
+                      className="ml-auto px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Open
+                    </button>
+                  )}
+
+                  {dealObj?.platformThreadUrl && (
+                    <a
+                      href={dealObj.platformThreadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`${!t._isTest && onSelectTask ? '' : 'ml-auto'} px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1`}
+                    >
+                      <span>Thread</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
             );
           })}

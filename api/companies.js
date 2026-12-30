@@ -4,7 +4,7 @@ import { logSyncError } from '../lib/errorLogger.js';
 import { logSyncActivity } from '../lib/activityLogger.js';
 import { authenticateRequest } from '../lib/userAuth.js';
 import { can, formatRole } from '../lib/permissions.js';
-import { resolveValidHubSpotOwnerId, createHubSpotNote } from '../lib/hubspotOwners.js';
+import { resolveValidHubSpotOwnerId, createHubSpotNote, createBridgeRecordNote } from '../lib/hubspotOwners.js';
 import { getCompanyActivities } from '../lib/companyActivities.js';
 
 let companiesCache = null;
@@ -250,6 +250,19 @@ export default async function handler(req, res) {
             const auth = await authenticateRequest(req);
             if (!auth.authenticated) {
                 return res.status(401).json({ error: 'Unauthorized' });
+            }
+            if (req.body?.action === 'add-note') {
+                if (!can(auth.user, 'edit', 'companies')) {
+                    return res.status(403).json({ error: 'Permission denied. Editing companies is required to add notes.' });
+                }
+                const result = await createBridgeRecordNote({
+                    authUser: auth.user,
+                    objectType: 'companies',
+                    objectId: req.body?.companyId || req.body?.recordId,
+                    noteText: req.body?.noteText,
+                    recordName: req.body?.recordName
+                });
+                return res.status(result.ok ? 201 : (result.status || 500)).json(result);
             }
             if (!can(auth.user, 'create', 'companies')) {
                 return res.status(403).json({ error: 'Permission denied. Your user permissions do not allow creating companies.' });
